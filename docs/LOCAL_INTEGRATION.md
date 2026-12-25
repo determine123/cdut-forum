@@ -90,3 +90,30 @@ Flutter 客户端 ──HTTPS──▶ 反向代理(Caddy/Nginx) ──▶ Node 
 - 仅允许校园邮箱域名（`@stu.cdut.edu.cn` / `@cdut.edu.cn`）注册；邀请码一次性、可追溯。
 - 不收集砚湖易办/统一认证密码；不接入第三方校园平台账号。
 - 隐私政策、社区规则、用户协议三页公开；举报与审核后台就绪后再开放注册。
+
+## 6. 网页端（PWA）与手机端
+
+同一个 Node 服务端同时托管网页端与 API，**浏览器直接打开即可用**：
+
+- 桌面浏览器：`http://127.0.0.1:4190/`
+- 手机（与电脑同一 Wi-Fi）：`http://<电脑局域网IP>:4190/`（服务端用 `HOST=0.0.0.0 node server/server.mjs` 启动）
+- 手机 Safari / Chrome 可「添加到主屏幕」→ 以 PWA 方式全屏打开（`manifest.json` + `sw.js` 离线壳）
+
+手机端（Android）：安装 `cdut-forum-v0.1.0-local.apk`（arm64，已指向 `http://127.0.0.1:4190`）。
+真机与电脑不在同一机时，把 APK 重新构建为局域网地址：
+
+```bash
+flutter build apk --release --target-platform android-arm64 \
+  --dart-define=BACKEND_URL=http://<电脑局域网IP>:4190
+```
+
+构建网页端：
+
+```bash
+flutter build web --release --dart-define=BACKEND_URL=http://127.0.0.1:4190
+# 产物在 build/web，由 server/server.mjs 同源托管
+```
+
+> 注意：Flutter Web 默认从 Google CDN 加载 CanvasKit；本项目 `web/flutter_bootstrap.js`
+> 已改为本地 `canvaskit/`，并禁用 Flutter 自带 Service Worker，避免离线/内网环境启动卡住。
+
