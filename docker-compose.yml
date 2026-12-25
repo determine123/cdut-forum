@@ -1,0 +1,47 @@
+services:
+  cdut-forum:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # 默认使用零构建轻量网页端 web-flow；如需 Flutter Web 改为 build/web
+        WEB_SRC: "${WEB_SRC:-web-flow}"
+    image: cdut-forum:local
+    container_name: cdut-forum
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "${PORT:-4190}"
+      WEB_ROOT: /app/web
+      # 过渡期邀请码：请在 deploy/.env 中修改为非默认值
+      CDUT_INVITE_CODE: "${CDUT_INVITE_CODE:-}"
+    ports:
+      # 反代模式（推荐，配合 Caddy/Nginx）：保持 BIND_HOST=127.0.0.1
+      # 无域名纯 IP:端口直连模式：在 deploy/.env 中设置 BIND_HOST=0.0.0.0
+      - "${BIND_HOST:-127.0.0.1}:${HOST_PORT:-4190}:${PORT:-4190}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const p=process.env.PORT||4190;fetch('http://127.0.0.1:'+p+'/api/v1/health').then(async r=>{const j=await r.json();process.exit(r.ok&&j.ok===true?0:1);}).catch(()=>process.exit(1));",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

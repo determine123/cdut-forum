@@ -1,0 +1,45 @@
+# 成理校内论坛 · Caddy 反向代理配置模板
+#
+# 模式 1（当前默认）：域名留空，仅用公网 IP:80 访问（无 TLS）
+#   直接加载本文件即可：caddy run --config deploy/Caddyfile
+#
+# 模式 2（绑定域名后启用自动 HTTPS）：
+#   1. 将域名 A 记录解析到服务器公网 IP，放行 80/443
+#   2. 注释掉下方 `:80 { ... }` 块
+#   3. 取消注释 `{$SERVER_NAME} { ... }` 块
+#   4. 传入环境变量 SERVER_NAME=bbs.example.org 并 reload Caddy
+
+:80 {
+	encode zstd gzip
+
+	request_body {
+		max_size 128KB
+	}
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:4190
+}
+
+# {$SERVER_NAME} {
+# 	encode zstd gzip
+#
+# 	request_body {
+# 		max_size 128KB
+# 	}
+#
+# 	header {
+# 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+# 		X-Content-Type-Options "nosniff"
+# 		X-Frame-Options "SAMEORIGIN"
+# 		Referrer-Policy "strict-origin-when-cross-origin"
+# 		-Server
+# 	}
+#
+# 	reverse_proxy 127.0.0.1:4190
+# }

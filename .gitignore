@@ -52,3 +52,6 @@ android/.gradle/
 android/local.properties
 *.apk
 *.apk.sha1
+
+# 部署本地环境变量（含邀请码/密钥等）
+deploy/.env

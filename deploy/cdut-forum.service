@@ -1,0 +1,34 @@
+[Unit]
+Description=CDUT Campus Forum (Node server + same-origin Web Flow)
+Documentation=https://github.com/determine123/cdut-forum
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cdut-forum
+Group=cdut-forum
+WorkingDirectory=/opt/cdut-forum
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=4190
+Environment=WEB_ROOT=/opt/cdut-forum/web-flow
+EnvironmentFile=-/etc/cdut-forum.env
+ExecStart=/usr/bin/env node /opt/cdut-forum/server/server.mjs
+Restart=on-failure
+RestartSec=3
+
+# 加固
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/cdut-forum
+LimitNOFILE=65536
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cdut-forum
+
+[Install]
+WantedBy=multi-user.target

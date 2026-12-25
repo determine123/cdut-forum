@@ -1,0 +1,70 @@
+# 公网过渡部署指南（网页端 Flow 先行，IP 优先，域名后补）
+
+本目录与仓库根目录的 `Dockerfile`、`docker-compose.yml`、`scripts/` 提供**零业务逻辑改动**的过渡部署套件，用于把当前 Node 服务端（`server/server.mjs`）连同同源托管的轻量网页端（默认 `web-flow/`）一键部署到公网 Linux 服务器。
+
+- **零 Flutter 依赖上线**：默认打包仓库内置的轻量 `web-flow/`，服务器 `git clone` 后即可直接部署；且 `web-flow/` 自动按当前访问地址发起同源 API 请求，**切换 IP / 端口 / 域名都无需重新构建前端**。
+- **可选切回 Flutter Web**：如需托管 `build/web/`，先在装有 Flutter 的机器构建并上传 `build/web/`，再在 `deploy/.env` 中设置 `WEB_SRC=build/web` 或传参 `--web-dir build/web`。
+
+> **重要合规与过渡期边界**
+> - 当前 `server/server.mjs` 仍为过渡期内存实现：重启会清空会话与待校验验证码；邮箱验证码打印在服务端日志中（未接 SMTP）；不保存统一身份认证密码；对外仅返回匿名号。
+> - **对外开放前请务必知晓**：当前 `server/server.mjs` 存在未鉴权的演示接口 `POST /auth/invite/reset`，且未设置 `CDUT_INVITE_CODE` 时默认使用演示邀请码 `CDUT-2026-DEMO`。面向真实用户开放前，请先在 `deploy/.env` / `/etc/cdut-forum.env` 中设置随机 `CDUT_INVITE_CODE`，并在后续业务逻辑迭代中移除或保护 `/auth/invite/reset`。
+> - 校园邮箱白名单保持 `@stu.cdut.edu.cn` / `@cdut.edu.cn`。
+
+## 1. 方式 A：Docker Compose 部署（推荐）
+
+```bash
+git clone https://github.com/determine123/cdut-forum.git /opt/cdut-forum
+cd /opt/cdut-forum
+cp deploy/.env.example deploy/.env
+# 编辑 deploy/.env：
+#   - 强烈建议填写随机 CDUT_INVITE_CODE
+#   - 无反代直连 IP:4190：设置 BIND_HOST=0.0.0.0
+#   - 前置 Caddy/Nginx 反代：保持 BIND_HOST=127.0.0.1
+
+bash scripts/deploy.sh --mode docker
+```
+
+常用运维命令：
+
+```bash
+docker compose --env-file deploy/.env ps
+docker compose --env-file deploy/.env logs -f cdut-forum
+bash scripts/healthcheck.sh --url http://127.0.0.1:4190
+```
+
+## 2. 方式 B：systemd 原生运行（Node >= 22）
+
+```bash
+git clone https://github.com/determine123/cdut-forum.git /opt/cdut-forum
+cd /opt/cdut-forum
+bash scripts/deploy.sh --mode systemd --app-dir /opt/cdut-forum
+```
+
+配置位于 `/etc/cdut-forum.env`（默认仅监听 `127.0.0.1:4190`、`WEB_ROOT=/opt/cdut-forum/web-flow`），日志用 `journalctl -u cdut-forum -f` 查看。
+
+## 3. 反向代理（域名留空 → 之后一键补域名）
+
+### Caddy（推荐，域名到位后自动 TLS）
+
+- **IP 模式（当前默认）**：`deploy/Caddyfile` 的 `:80` 块可直接反代 `127.0.0.1:4190`。
+- **切到域名**：解析域名 A 记录到服务器 → 注释 `:80` 块 → 取消注释 `{$SERVER_NAME}` 块 → 设置 `SERVER_NAME=bbs.example.org` 后 reload Caddy。
+
+### Nginx
+
+- **IP 模式（当前默认）**：`deploy/nginx.conf` 使用 `server_name _;` 监听 80 并反代 `127.0.0.1:4190`（已启用 gzip 压缩）。
+- **切到域名**：将 `server_name _;` 替换为实际 `SERVER_NAME`，并用 Certbot 或已有证书启用下方 443 TLS 块。
+
+## 4. 后续：官网、微信小程序与原生端
+
+- **官网**：部署出公网地址后，把 `website/index.html` 中 `#webLink` 与 `#openWeb` 替换为公网地址（如 `http://<服务器IP>:4190/` 或 `https://<SERVER_NAME>/`）。
+- **微信小程序（阶段 2）**：见 `miniprogram/README.md`；上线须具备已备案 HTTPS 域名、合规主体与 UGC 内容安全审核。
+- **Android APK（阶段 3）**：待网页端与小程序稳定后再用公网 `BACKEND_URL` 统一重编：
+  ```bash
+  flutter build apk --release --target-platform android-arm64 \
+    --dart-define=BACKEND_URL=https://<SERVER_NAME>
+  ```
+
+## 5. 回退
+
+- Docker：回退 `git` 到上一版本后重跑 `bash scripts/deploy.sh --mode docker`；临时停机 `docker compose --env-file deploy/.env down`。
+- systemd：回退 `/opt/cdut-forum` 后执行 `sudo systemctl restart cdut-forum`；临时停机 `sudo systemctl stop cdut-forum`。
