@@ -1,0 +1,52 @@
+name: 官网部署（GitHub Pages）
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: 发布静态官网
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: 校验静态资源引用
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          root = pathlib.Path('website')
+          html = (root / 'index.html').read_text(encoding='utf-8')
+          missing = []
+          for m in re.finditer(r'(?:src|href)="([^"#:]+)"', html):
+              p = m.group(1)
+              if p.startswith(('http', 'mailto:', '//', '#')):
+                  continue
+              if not (root / p).exists():
+                  missing.append(p)
+          if missing:
+              print('缺少资源:', missing)
+              sys.exit(1)
+          print('静态资源引用检查通过')
+          PY
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: website
+      - id: deployment
+        uses: actions/deploy-pages@v4
