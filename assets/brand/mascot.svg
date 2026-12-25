@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="龙小砚：成理论坛自创恐龙吉祥物">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1FA79E"/>
+      <stop offset="1" stop-color="#0B5F63"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#EAF4F3"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 背景圆 -->
+  <circle cx="120" cy="120" r="112" fill="url(#sky)"/>
+  <circle cx="120" cy="120" r="112" fill="none" stroke="#0E6F6B" stroke-opacity=".18" stroke-width="2"/>
+
+  <!-- 尾巴（从身体后方伸出） -->
+  <path d="M96 150 C58 150 40 132 52 116 C60 106 74 110 78 122 C82 136 92 142 108 140 Z" fill="#0F766E"/>
+
+  <!-- 长脖子（马门溪龙式修长轮廓，与身体连成一体） -->
+  <path d="M104 160 C94 122 92 82 108 56 C118 38 142 34 154 48 C166 62 162 90 156 118 C152 136 150 150 150 162 Z" fill="url(#body)"/>
+
+  <!-- 颈部根部过渡 -->
+  <ellipse cx="128" cy="152" rx="30" ry="22" fill="#0F766E" opacity=".55"/>
+
+  <!-- 身体 -->
+  <path d="M74 186 C70 146 92 118 124 116 C158 114 184 138 184 168 C184 190 170 198 160 198 L96 198 C84 198 76 194 74 186 Z" fill="url(#body)"/>
+
+  <!-- 腹部 -->
+  <path d="M92 196 C92 170 108 152 132 150 C154 148 168 164 168 180 L168 196 Z" fill="#9FE3D9" opacity=".55"/>
+
+  <!-- 背刺（小三角，偏慢） -->
+  <path d="M150 44 L158 32 L164 48 Z" fill="#C2590D"/>
+  <path d="M158 66 L170 58 L170 74 Z" fill="#C2590D"/>
+  <path d="M178 154 L192 150 L186 164 Z" fill="#C2590D"/>
+
+  <!-- 腿 -->
+  <rect x="92" y="182" width="22" height="24" rx="10" fill="#0C5B60"/>
+  <rect x="146" y="182" width="22" height="24" rx="10" fill="#0C5B60"/>
+
+  <!-- 脸：眼睛、鼻孔、腮红、嘴 -->
+  <circle cx="132" cy="62" r="6.5" fill="#FFFFFF"/>
+  <circle cx="134" cy="63" r="3.2" fill="#16202B"/>
+  <circle cx="150" cy="68" r="1.8" fill="#0B4A4E"/>
+  <circle cx="122" cy="74" r="4.6" fill="#FFB199" opacity=".72"/>
+  <path d="M138 78 Q146 84 154 77" fill="none" stroke="#0B4A4E" stroke-width="2.4" stroke-linecap="round"/>
+
+  <!-- 探长帽 -->
+  <path d="M104 40 C112 22 156 20 166 40 Z" fill="#C2590D"/>
+  <path d="M100 42 Q135 28 170 42 Q164 48 135 46 Q110 48 100 42 Z" fill="#8A3805"/>
+
+  <!-- 地质锤（校训 穷究于理） -->
+  <g transform="rotate(16 198 146)">
+    <rect x="194" y="108" width="7" height="58" rx="3" fill="#6B4F2A"/>
+    <rect x="180" y="98" width="36" height="16" rx="5" fill="#51606F"/>
+  </g>
+
+  <!-- 苔藓/小叶点缀 -->
+  <circle cx="70" cy="118" r="5" fill="#8BC34A" opacity=".8"/>
+  <circle cx="84" cy="110" r="3.4" fill="#7CB342" opacity=".8"/>
+</svg>
