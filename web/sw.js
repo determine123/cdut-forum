@@ -27,13 +27,25 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // 接口/认证不缓存
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/')) return;
+  // 接口/认证不缓存（注意：Discourse 同构接口均以 .json 结尾，不能只靠 /api/ 过滤）
+  if (
+    url.pathname === '/api' ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/auth/') ||
+    url.pathname.startsWith('/c/') ||
+    url.pathname.startsWith('/t/') ||
+    url.pathname === '/categories.json' ||
+    url.pathname === '/latest.json' ||
+    url.pathname === '/search.json' ||
+    url.pathname === '/notifications.json'
+  ) return;
+
+  const isStaticJson = url.pathname === '/manifest.json' || url.pathname === '/version.json';
 
   event.respondWith(
     caches.match(req).then((cached) => {
       const network = fetch(req).then((res) => {
-        if (res.ok && (req.destination === 'document' || url.pathname.endsWith('.js') || url.pathname.endsWith('.json') || url.pathname.endsWith('.png'))) {
+        if (res.ok && (req.destination === 'document' || url.pathname.endsWith('.js') || isStaticJson || url.pathname.endsWith('.png'))) {
           const copy = res.clone();
           caches.open(CACHE).then((cache) => cache.put(req, copy));
         }

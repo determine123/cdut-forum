@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>成理校内论坛</title>
+  <meta name="description" content="成都理工大学校内社区：信息流阅读、版块导览、校园邮箱验证码与校友邀请码准入、匿名发帖。">
+  <meta name="theme-color" content="#0E6F6B">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="成理论坛">
+  <link rel="icon" type="image/png" href="assets/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- 桌面侧边栏 (>=900px) -->
+    <aside class="rail" aria-label="主导航">
+      <a class="brand" href="#/feed">
+        <img src="assets/icon-192.png" alt="" width="30" height="30" class="brand-logo">
+        <span class="brand-text">成理论坛</span>
+      </a>
+      <nav class="rail-nav" id="railNav"></nav>
+      <div class="rail-foot">
+        <button class="theme-chip" id="railThemeBtn" type="button" aria-label="切换主题">主题：浅色</button>
+        <p class="rail-note">非官方 · 已获学校授权<br>对外仅显示匿名号</p>
+      </div>
+    </aside>
+
+    <!-- 主内容区 -->
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn back-btn" id="backBtn" type="button" aria-label="返回" hidden>←</button>
+          <img src="assets/icon-192.png" alt="" width="24" height="24" class="topbar-logo" id="topbarLogo">
+          <h1 class="topbar-title" id="topbarTitle">发现</h1>
+        </div>
+        <div class="topbar-right">
+          <span class="mode-badge" id="modeBadge" hidden>离线演示</span>
+          <button class="icon-btn" id="refreshBtn" type="button" aria-label="刷新" title="刷新">↻</button>
+          <button class="icon-btn" id="themeBtn" type="button" aria-label="切换浅色或深色" title="切换主题">◐</button>
+        </div>
+      </header>
+
+      <main class="content" id="view" tabindex="-1"></main>
+    </div>
+
+    <!-- 桌面右栏：版块与社区提示 (>=1180px) -->
+    <aside class="side-meta" aria-label="社区信息">
+      <div class="meta-card">
+        <div class="meta-brand">
+          <img src="assets/mascot-512.png" alt="龙小砚 · 自创恐龙吉祥物" width="52" height="52">
+          <div>
+            <h2>成理校内论坛</h2>
+            <p>砚湖青 · 匿名交流 · 实名准入</p>
+          </div>
+        </div>
+        <p class="meta-desc">仅面向成都理工大学在读学生、校友与教职工。不保存学校统一认证密码，不接入第三方校园平台账号。</p>
+        <button class="btn btn-primary btn-block" id="sideLoginBtn" type="button">加入 / 登录</button>
+      </div>
+      <div class="meta-card">
+        <h3>版块快捷入口</h3>
+        <div class="side-cats" id="sideCats"></div>
+      </div>
+    </aside>
+
+    <!-- 手机底部导航 (<900px) -->
+    <nav class="tabbar" id="tabbar" aria-label="底部导航"></nav>
+  </div>
+
+  <!-- 通用弹窗：准入登录 / 规则与隐私说明 -->
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-head">
+        <h2 id="modalTitle">提示</h2>
+        <button class="icon-btn" id="modalClose" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

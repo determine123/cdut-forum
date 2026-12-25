@@ -1,0 +1,14 @@
+{
+  "name": "成理校内论坛",
+  "short_name": "成理论坛",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F6F8F8",
+  "theme_color": "#0E6F6B",
+  "description": "成都理工大学校内社区 · 网页端 Flow",
+  "orientation": "portrait-primary",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
