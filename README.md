@@ -55,6 +55,19 @@ flutter run --dart-define=BACKEND_URL=https://bbs.example.org
 
 > 看板与联调：`flutter build web --release` 已验证可构建；`flutter test` 18 项（含 CAS 校验解析与 Discourse 适配）。
 
+## 本地联调（CAS 未就绪时的真实链路）
+
+网信处统一身份认证尚未开通时，用**校园邮箱验证码 + 邀请码**过渡，先跑通客户端 ↔ 真实 HTTP API：
+
+```bash
+node server/server.mjs                                   # 终端 A：本地服务端 127.0.0.1:4190
+flutter run -d chrome --dart-define=BACKEND_URL=http://127.0.0.1:4190
+flutter test test/integration_local_test.dart            # 终端 B：真实 HTTP 联调测试（无 mock）
+node --test server/test/server.test.mjs                  # 服务端单测
+```
+
+详见 [本地联调与过渡部署](docs/LOCAL_INTEGRATION.md)。
+
 ## 目录
 
 - `lib/` Flutter 客户端：自适应界面、离线演示数据、Discourse 后端适配、CAS/SSO 接入层、版块/话题/楼层模型、主题

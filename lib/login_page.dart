@@ -11,13 +11,25 @@ library;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'access_client.dart';
 import 'backend.dart';
 import 'sso.dart';
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key, required this.backend});
+  const LoginPage({
+    super.key,
+    required this.backend,
+    this.accessClient,
+    this.onSession,
+  });
 
   final ForumBackend backend;
+
+  /// 真实准入后端（`--dart-define=BACKEND_URL=...` 时存在）；为 null 时走离线演示校验。
+  final AccessClient? accessClient;
+
+  /// 登录成功回调（真实模式：返回服务端会话；演示模式：返回 null 表示已通过域名校验）。
+  final void Function(AccessSession? session)? onSession;
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -56,7 +68,26 @@ class _LoginPageState extends State<LoginPage> {
       _sendingCode = true;
       _emailMessage = null;
     });
-    // 演示模式不真正发信；接入真实后端后改为调用发码接口。
+    final client = widget.accessClient;
+    if (client != null) {
+      try {
+        await client.requestEmailCode(email);
+        if (!mounted) return;
+        setState(() {
+          _sendingCode = false;
+          _codeSent = true;
+          _emailMessage = '验证码已发送至 $email（请查收校园邮箱，10 分钟内有效）';
+        });
+      } on AccessException catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _sendingCode = false;
+          _emailMessage = '发送失败：${e.message}';
+        });
+      }
+      return;
+    }
+    // 离线演示：不真正发信。
     await Future<void>.delayed(const Duration(milliseconds: 400));
     if (!mounted) return;
     setState(() {
@@ -76,8 +107,24 @@ class _LoginPageState extends State<LoginPage> {
       setState(() => _emailMessage = '请输入收到的验证码');
       return;
     }
+    final client = widget.accessClient;
+    if (client != null) {
+      try {
+        final session = await client.verifyEmailCode(
+          email: email,
+          code: _codeController.text.trim(),
+        );
+        widget.onSession?.call(session);
+        if (!mounted) return;
+        Navigator.of(context).pop(true);
+      } on AccessException catch (e) {
+        setState(() => _emailMessage = e.message);
+      }
+      return;
+    }
     try {
       await widget.backend.requestAccess(email: email);
+      widget.onSession?.call(null);
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on FormatException catch (e) {
@@ -95,6 +142,22 @@ class _LoginPageState extends State<LoginPage> {
       _submittingInvite = true;
       _inviteMessage = null;
     });
+    final client = widget.accessClient;
+    if (client != null) {
+      try {
+        final session = await client.verifyInvite(code);
+        widget.onSession?.call(session);
+        if (!mounted) return;
+        Navigator.of(context).pop(true);
+      } on AccessException catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _submittingInvite = false;
+          _inviteMessage = e.message;
+        });
+      }
+      return;
+    }
     await Future<void>.delayed(const Duration(milliseconds: 400));
     if (!mounted) return;
     setState(() {

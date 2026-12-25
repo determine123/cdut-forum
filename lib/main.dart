@@ -7,6 +7,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import 'access_client.dart';
 import 'backend.dart';
 import 'login_page.dart';
 import 'models.dart';
@@ -15,7 +16,8 @@ import 'theme.dart';
 void main() => runApp(CdutForumApp(state: AppState.fromEnvironment()));
 
 class AppState extends ChangeNotifier {
-  AppState({ForumBackend? backend}) : _backend = backend ?? DemoBackend();
+  AppState({ForumBackend? backend, this.accessClient})
+      : _backend = backend ?? DemoBackend();
 
   /// 构建时通过 `--dart-define=BACKEND_URL=https://bbs.example.org`
   /// （可配 `BACKEND_KEY=...`）切换到已部署的 Discourse 后端；否则离线演示。
@@ -28,15 +30,26 @@ class AppState extends ChangeNotifier {
         baseUrl: backendUrl,
         apiKey: backendKey.isEmpty ? null : backendKey,
       ),
+      accessClient: AccessClient(baseUrl: backendUrl),
     );
   }
 
   ForumBackend _backend;
+  /// 真实准入后端（可选）。
+  final AccessClient? accessClient;
   ThemeMode _themeMode = ThemeMode.system;
+  AccessSession? _session;
 
   ForumBackend get backend => _backend;
+
   ThemeMode get themeMode => _themeMode;
+  AccessSession? get session => _session;
   bool get isDemo => _backend.reachability == BackendReachability.offlineDemo;
+
+  void setSession(AccessSession? session) {
+    _session = session;
+    notifyListeners();
+  }
 
   void setThemeMode(ThemeMode mode) {
     _themeMode = mode;
@@ -704,13 +717,19 @@ class ProfilePage extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 14),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('砚湖-4821', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-                      SizedBox(height: 2),
-                      Text('匿名身份 · 在校生', style: TextStyle(fontSize: 12.5)),
+                      Text(
+                        state.session?.anonymousName ?? '砚湖-4821',
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        state.session != null ? '已通过准入验证 · 匿名身份' : '匿名身份 · 在校生',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
                     ],
                   ),
                 ),
@@ -747,7 +766,11 @@ class ProfilePage extends StatelessWidget {
             onTap: () async {
               await Navigator.of(context).push(
                 MaterialPageRoute<bool>(
-                  builder: (_) => LoginPage(backend: state.backend),
+                  builder: (_) => LoginPage(
+                    backend: state.backend,
+                    accessClient: state.accessClient,
+                    onSession: (session) => state.setSession(session),
+                  ),
                 ),
               );
             },
