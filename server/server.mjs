@@ -21,8 +21,58 @@
 import http from "node:http";
 import { randomUUID, randomInt, createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const VERSION = "0.9.0-local";
+
+// 静态网页端目录（flutter build web 产物），相对本文件：server/../build/web
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const WEB_ROOT = process.env.WEB_ROOT || path.join(__dirname, "..", "build", "web");
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".wasm": "application/wasm",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+};
+
+async function serveStatic(req, res, pathname) {
+  // 防目录穿越：解析后必须仍在 WEB_ROOT 内
+  const rel = decodeURIComponent(pathname === "/" ? "/index.html" : pathname);
+  const file = path.normalize(path.join(WEB_ROOT, rel));
+  if (!file.startsWith(path.normalize(WEB_ROOT))) {
+    res.writeHead(403).end();
+    return true;
+  }
+  try {
+    const info = await stat(file);
+    if (info.isDirectory()) return false;
+    const data = await readFile(file);
+    const type = MIME[path.extname(file).toLowerCase()] || "application/octet-stream";
+    res.writeHead(200, {
+      "Content-Type": type,
+      "Content-Length": data.length,
+      "Cache-Control": pathname === "/sw.js" ? "no-cache" : "public, max-age=300",
+    });
+    res.end(data);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const CATEGORIES = [
   { id: 1, name: "校园生活", slug: "campus-life", description: "食堂、宿舍、图书馆与那些说不完的成理日常", color: "#B42318", topic_count: 42 },
@@ -261,15 +311,30 @@ export function createApp() {
     },
   });
 
-  return (req, res) => {
+  return async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     for (const route of routes) {
       if (route.method !== req.method) continue;
       const m = route.pattern.exec(url.pathname);
-      if (m) return Promise.resolve(route.handler(req, res, m)).catch((err) => {
-        console.error("[server]", err);
-        sendJson(res, 500, { error: "internal error" });
-      });
+      if (m) {
+        try {
+          return await route.handler(req, res, m);
+        } catch (err) {
+          console.error("[server]", err);
+          return sendJson(res, 500, { error: "internal error" });
+        }
+      }
+    }
+    // 非 API 路径：尝试托管 Flutter Web 产物（网页端 / PWA）
+    if (req.method === "GET" || req.method === "HEAD") {
+      // API / 认证路径不回退静态
+      if (url.pathname === "/api" || url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) {
+        return sendJson(res, 404, { error: "not found" });
+      }
+      // 先匹配真实静态文件（manifest.json、assets 等），再回退 SPA 首页
+      const served = await serveStatic(req, res, url.pathname);
+      if (served) return;
+      if (await serveStatic(req, res, "/index.html")) return;
     }
     sendJson(res, 404, { error: "not found" });
   };

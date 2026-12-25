@@ -23,16 +23,23 @@
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="cdut_forum">
+  <meta name="apple-mobile-web-app-title" content="成理论坛">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
+  <meta name="theme-color" content="#0E6F6B"/>
 
   <title>成理校内论坛</title>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
+  <div id="splash" style="position:fixed;inset:0;display:grid;place-items:center;background:#F6F8F8;font-family:system-ui,'PingFang SC',sans-serif;color:#0E6F6B;z-index:9999">
+    <div style="text-align:center">
+      <div style="font-size:22px;font-weight:700;letter-spacing:.02em">成理校内论坛</div>
+      <div style="margin-top:8px;font-size:13px;color:#5a6b73">成都理工大学校内社区 · 加载中…</div>
+    </div>
+  </div>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader
@@ -41,6 +48,28 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <script>
+    // Flutter 首帧后移除启动遮屏
+    window.__cdutRemoveSplash = function () {
+      var el = document.getElementById('splash');
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    };
+    (function () {
+      var t = setInterval(function () {
+        if (document.querySelector('flt-glass-pane, flutter-view')) {
+          setTimeout(function () { window.__cdutRemoveSplash(); }, 2500);
+          clearInterval(t);
+        }
+      }, 400);
+      setTimeout(function () { window.__cdutRemoveSplash(); }, 12000);
+    })();
+    // 注册 Service Worker（PWA 离线壳；接口不缓存）
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('sw.js').catch(function () {});
+      });
+    }
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
