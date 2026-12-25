@@ -1,0 +1,87 @@
+.meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  font-size: 23rpx;
+  margin-bottom: 14rpx;
+}
+
+.pin-pill {
+  font-size: 20rpx;
+  font-weight: 700;
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.cat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  background: var(--surface-alt);
+}
+
+.thread-title {
+  font-size: 36rpx;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 14rpx;
+}
+
+.tag {
+  font-size: 22rpx;
+  padding: 4rpx 12rpx;
+  border-radius: 8rpx;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.post-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 24rpx;
+  margin-bottom: 14rpx;
+}
+
+.post-author {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  font-weight: 600;
+}
+
+.floor-badge {
+  font-size: 22rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+
+.post-body {
+  display: block;
+  font-size: 29rpx;
+  line-height: 1.72;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.post-foot {
+  margin-top: 14rpx;
+  font-size: 23rpx;
+}
+
+.reply-tip {
+  font-size: 24rpx;
+  line-height: 1.6;
+}

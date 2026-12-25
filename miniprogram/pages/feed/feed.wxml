@@ -1,0 +1,68 @@
+<view class="container">
+  <view class="top-row" wx:if="{{demoMode}}">
+    <text class="badge-demo">离线演示 · 尚未配置 HTTPS 域名</text>
+  </view>
+
+  <view class="search-wrap">
+    <input
+      class="search-input"
+      placeholder="搜索标题、摘要或标签…"
+      value="{{query}}"
+      confirm-type="search"
+      bindinput="onSearchInput"
+      bindconfirm="onSearchConfirm"
+    />
+    <text class="search-action" wx:if="{{query}}" bindtap="onSearchClear">清空</text>
+    <text class="search-action search-go" wx:else bindtap="onSearchConfirm">搜索</text>
+  </view>
+
+  <scroll-view class="chips" scroll-x enable-flex>
+    <view
+      class="chip {{categoryId === null ? 'chip-active' : ''}}"
+      data-id=""
+      bindtap="onSelectCategory"
+    >全部</view>
+    <view
+      wx:for="{{categories}}"
+      wx:key="id"
+      class="chip {{categoryId === item.id ? 'chip-active' : ''}}"
+      data-id="{{item.id}}"
+      bindtap="onSelectCategory"
+    >
+      <view class="dot" style="background:{{item.color}};"></view>
+      <text>{{item.name}}</text>
+    </view>
+  </scroll-view>
+
+  <view wx:if="{{loading}}" class="empty-box">加载信息流…</view>
+  <view wx:elif="{{!topics.length}}" class="card empty-box">
+    {{query ? '未找到匹配话题' : '该版块暂无话题'}}
+  </view>
+  <view wx:else>
+    <view
+      wx:for="{{topics}}"
+      wx:key="id"
+      class="card topic-card"
+      data-id="{{item.id}}"
+      bindtap="onOpenTopic"
+    >
+      <view class="topic-top">
+        <text wx:if="{{item.pinned}}" class="pin-pill">置顶</text>
+        <view wx:if="{{item.categoryName}}" class="cat-pill">
+          <view class="dot" style="background:{{item.categoryColor}};"></view>
+          <text>{{item.categoryName}}</text>
+        </view>
+        <text class="muted">{{item.last_poster_username || '匿名用户'}} · {{item.relativeTime}}</text>
+      </view>
+      <view class="topic-title">{{item.title}}</view>
+      <view wx:if="{{item.excerpt}}" class="topic-excerpt">{{item.excerpt}}</view>
+      <view wx:if="{{item.tags && item.tags.length}}" class="tag-row">
+        <text wx:for="{{item.tags}}" wx:for-item="tag" wx:key="*this" class="tag"># {{tag}}</text>
+      </view>
+      <view class="topic-foot muted">
+        <text>赞 {{item.like_count || 0}} · 回复 {{item.reply_count || 0}} · 浏览 {{item.views || 0}}</text>
+        <text>查看楼层 →</text>
+      </view>
+    </view>
+  </view>
+</view>

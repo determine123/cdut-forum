@@ -1,0 +1,36 @@
+<view class="container">
+  <view wx:if="{{loading}}" class="empty-box">加载楼层…</view>
+  <view wx:elif="{{!topic}}" class="card empty-box">话题不存在或已移除</view>
+  <view wx:else>
+    <view class="card">
+      <view class="meta-line muted">
+        <text wx:if="{{topic.pinned}}" class="pin-pill">置顶</text>
+        <view wx:if="{{topic.categoryName}}" class="cat-pill">
+          <view class="dot" style="background:{{topic.categoryColor}};"></view>
+          <text>{{topic.categoryName}}</text>
+        </view>
+        <text>浏览 {{topic.views || 0}} · 回复 {{topic.reply_count || 0}}</text>
+      </view>
+      <view class="thread-title">{{topic.title}}</view>
+      <view wx:if="{{topic.tags && topic.tags.length}}" class="tag-row">
+        <text wx:for="{{topic.tags}}" wx:key="*this" class="tag"># {{item}}</text>
+      </view>
+    </view>
+
+    <view wx:for="{{posts}}" wx:key="id" class="card">
+      <view class="post-head">
+        <view class="post-author">
+          <text class="floor-badge">#{{item.post_number}}</text>
+          <text>{{item.username || '匿名用户'}}</text>
+        </view>
+        <text class="muted">{{item.relativeTime}}</text>
+      </view>
+      <text class="post-body" user-select>{{item.body}}</text>
+      <view class="post-foot muted">赞 {{item.like_count || 0}}</view>
+    </view>
+
+    <view class="card muted reply-tip">
+      当前为联调只读阶段；发帖 / 回复接入前须先完成内容安全审核（msgSecCheck）与举报流程。
+    </view>
+  </view>
+</view>

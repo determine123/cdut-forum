@@ -1,0 +1,21 @@
+<view class="container">
+  <view wx:if="{{loading}}" class="empty-box">加载版块…</view>
+  <view wx:else>
+    <view
+      wx:for="{{categories}}"
+      wx:key="id"
+      class="card"
+      data-id="{{item.id}}"
+      bindtap="onPickCategory"
+    >
+      <view class="cat-head">
+        <view class="cat-title">
+          <view class="dot" style="background:{{item.color}};"></view>
+          <text>{{item.name}}</text>
+        </view>
+        <text class="muted cat-count">{{item.topic_count || 0}} 话题</text>
+      </view>
+      <view class="cat-desc muted">{{item.description}}</view>
+    </view>
+  </view>
+</view>

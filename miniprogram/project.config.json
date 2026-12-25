@@ -1,0 +1,18 @@
+{
+  "description": "成理校内论坛 · 微信小程序端（参考信息流方案，复用 Discourse 同构 API）",
+  "packOptions": {
+    "ignore": []
+  },
+  "setting": {
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "urlCheck": true,
+    "checkSiteMap": true
+  },
+  "compileType": "miniprogram",
+  "libVersion": "3.4.0",
+  "appid": "touristappid",
+  "projectname": "cdut-forum-miniprogram"
+}

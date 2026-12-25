@@ -1,0 +1,39 @@
+.notif-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+}
+
+.unread-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  background: var(--primary);
+  margin-top: 12rpx;
+  flex-shrink: 0;
+}
+
+.unread-dot.read {
+  background: transparent;
+  border: 2rpx solid var(--border);
+}
+
+.notif-main {
+  flex: 1;
+}
+
+.notif-title {
+  font-size: 28rpx;
+  font-weight: 600;
+  margin-bottom: 6rpx;
+}
+
+.notif-excerpt {
+  font-size: 25rpx;
+  line-height: 1.5;
+  margin-bottom: 6rpx;
+}
+
+.notif-time {
+  font-size: 22rpx;
+}

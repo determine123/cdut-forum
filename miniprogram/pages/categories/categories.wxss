@@ -1,0 +1,20 @@
+.cat-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10rpx;
+}
+
+.cat-title {
+  font-size: 31rpx;
+  font-weight: 700;
+}
+
+.cat-count {
+  font-size: 24rpx;
+}
+
+.cat-desc {
+  font-size: 25rpx;
+  line-height: 1.5;
+}

@@ -1,0 +1,34 @@
+<view class="container">
+  <view class="card profile-card">
+    <view class="avatar">{{avatarChar}}</view>
+    <view class="profile-info">
+      <view class="profile-name">{{session ? session.anonymousName : '未登录 · 仅浏览'}}</view>
+      <view class="profile-sub muted">{{session ? '已核验准入（对外仅展示匿名号）' : '校园邮箱验证码或校友邀请码准入'}}</view>
+    </view>
+    <button wx:if="{{session}}" class="btn-ghost action-btn" bindtap="onLogout">退出</button>
+    <button wx:else class="btn-primary action-btn" bindtap="onLogin">登录</button>
+  </view>
+
+  <view class="card menu-card">
+    <view class="menu-row" bindtap="onLogin">
+      <text>准入与认证方式</text>
+      <text class="muted">邮箱 / 邀请码 / CAS 二期</text>
+    </view>
+    <view class="menu-row" bindtap="onRules">
+      <text>社区规则与隐私</text>
+      <text class="muted">查看</text>
+    </view>
+    <view class="menu-row" bindtap="onReport">
+      <text>举报与内容反馈</text>
+      <text class="muted">预留</text>
+    </view>
+    <view class="menu-row menu-row-last">
+      <text>当前后端</text>
+      <text class="muted menu-val">{{apiBase}}</text>
+    </view>
+  </view>
+
+  <view class="card tip-card muted">
+    阶段路线：① 网页端 Flow（优先上线） → ② 本微信小程序（须配置已备案 HTTPS 域名与合规主体） → ③ Android / iOS 原生端。
+  </view>
+</view>

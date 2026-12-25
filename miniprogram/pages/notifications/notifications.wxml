@@ -1,0 +1,20 @@
+<view class="container">
+  <view wx:if="{{loading}}" class="empty-box">加载消息…</view>
+  <view wx:elif="{{!items.length}}" class="card empty-box">暂无新消息</view>
+  <view wx:else>
+    <view
+      wx:for="{{items}}"
+      wx:key="id"
+      class="card notif-row {{item.read ? '' : 'unread'}}"
+      data-topic-id="{{item.topicId}}"
+      bindtap="onTapItem"
+    >
+      <view class="unread-dot {{item.read ? 'read' : ''}}"></view>
+      <view class="notif-main">
+        <view class="notif-title">{{item.title}}</view>
+        <view class="notif-excerpt muted">{{item.excerpt}}</view>
+        <view class="notif-time muted">{{item.relativeTime}}</view>
+      </view>
+    </view>
+  </view>
+</view>

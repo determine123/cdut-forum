@@ -1,0 +1,91 @@
+page {
+  --bg: #f6f8f8;
+  --surface: #ffffff;
+  --surface-alt: #eef3f3;
+  --border: #e5ecec;
+  --text: #122026;
+  --muted: #586972;
+  --primary: #0e6f6b;
+  --primary-soft: rgba(14, 111, 107, 0.12);
+  --amber: #c2590d;
+  --amber-soft: rgba(194, 89, 13, 0.12);
+  --danger: #b42318;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  font-size: 28rpx;
+}
+
+@media (prefers-color-scheme: dark) {
+  page {
+    --bg: #0f1418;
+    --surface: #171e24;
+    --surface-alt: #1f2830;
+    --border: #2a343d;
+    --text: #ecf1f4;
+    --muted: #9aaab3;
+    --primary: #3fb2ac;
+    --primary-soft: rgba(63, 178, 172, 0.18);
+    --amber: #eb8a44;
+    --amber-soft: rgba(235, 138, 68, 0.18);
+    --danger: #f06d63;
+  }
+}
+
+.container {
+  padding: 20rpx 24rpx 48rpx;
+}
+
+.card {
+  background: var(--surface);
+  border: 1rpx solid var(--border);
+  border-radius: 24rpx;
+  padding: 26rpx;
+  margin-bottom: 20rpx;
+}
+
+.badge-demo {
+  display: inline-block;
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.dot {
+  display: inline-block;
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  margin-right: 10rpx;
+  vertical-align: middle;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.empty-box {
+  text-align: center;
+  color: var(--muted);
+  padding: 64rpx 24rpx;
+  font-size: 26rpx;
+}
+
+.btn-primary {
+  background: var(--primary);
+  color: #ffffff;
+  border-radius: 18rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.btn-ghost {
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1rpx solid var(--border);
+  border-radius: 18rpx;
+  font-size: 26rpx;
+}

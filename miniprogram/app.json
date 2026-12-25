@@ -1,0 +1,45 @@
+{
+  "pages": [
+    "pages/feed/feed",
+    "pages/categories/categories",
+    "pages/notifications/notifications",
+    "pages/profile/profile",
+    "pages/topic/topic",
+    "pages/login/login"
+  ],
+  "darkmode": true,
+  "themeLocation": "theme.json",
+  "window": {
+    "backgroundColor": "@bgColor",
+    "navigationBarBackgroundColor": "@navBgColor",
+    "navigationBarTextStyle": "@navTxtStyle",
+    "navigationBarTitleText": "成理校内论坛",
+    "backgroundTextStyle": "dark"
+  },
+  "tabBar": {
+    "color": "@tabTxtColor",
+    "selectedColor": "@tabSelectedColor",
+    "backgroundColor": "@tabBgColor",
+    "borderStyle": "@tabBorderStyle",
+    "list": [
+      {
+        "pagePath": "pages/feed/feed",
+        "text": "发现"
+      },
+      {
+        "pagePath": "pages/categories/categories",
+        "text": "版块"
+      },
+      {
+        "pagePath": "pages/notifications/notifications",
+        "text": "消息"
+      },
+      {
+        "pagePath": "pages/profile/profile",
+        "text": "我的"
+      }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}
