@@ -3,6 +3,7 @@
 本目录与仓库根目录的 `Dockerfile`、`docker-compose.yml`、`scripts/` 提供**零业务逻辑改动**的过渡部署套件，用于把当前 Node 服务端（`server/server.mjs`）连同同源托管的轻量网页端（默认 `web-flow/`）一键部署到公网 Linux 服务器。
 
 - **零 Flutter 依赖上线**：默认打包仓库内置的轻量 `web-flow/`，服务器 `git clone` 后即可直接部署；且 `web-flow/` 自动按当前访问地址发起同源 API 请求，**切换 IP / 端口 / 域名都无需重新构建前端**。
+- **公网直连端口注意（重要）**：现代浏览器（Chrome / Edge / Safari / Firefox）与 Node `fetch` 会按 WHATWG 规范拦截 `4190` 端口（`ERR_UNSAFE_PORT`，ManageSieve）。**经 Caddy/Nginx 80/443 反代时后端监听 `127.0.0.1:4190` 没问题；若无反代直接 `IP:端口` 给浏览器访问，请将公网端口设为 `8190` 等浏览器安全端口**。
 - **可选切回 Flutter Web**：如需托管 `build/web/`，先在装有 Flutter 的机器构建并上传 `build/web/`，再在 `deploy/.env` 中设置 `WEB_SRC=build/web` 或传参 `--web-dir build/web`。
 
 > **重要合规与过渡期边界**

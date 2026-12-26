@@ -22,6 +22,6 @@ USER node
 EXPOSE 4190
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD node -e "const p=process.env.PORT||4190;fetch('http://127.0.0.1:'+p+'/api/v1/health').then(async r=>{const j=await r.json();process.exit(r.ok&&j.ok===true?0:1);}).catch(()=>process.exit(1));"
+  CMD node -e "const h=require('node:http'),p=process.env.PORT||4190;h.get('http://127.0.0.1:'+p+'/api/v1/health',r=>{let b='';r.on('data',c=>b+=c);r.on('end',()=>{try{process.exit(r.statusCode===200&&JSON.parse(b).ok===true?0:1)}catch{process.exit(1)}})}).on('error',()=>process.exit(1));"
 
 CMD ["node", "server/server.mjs"]

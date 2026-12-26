@@ -36,28 +36,47 @@ done
 check_once() {
   if command -v node >/dev/null 2>&1; then
     BASE_URL="$BASE_URL" CHECK_WEB="$CHECK_WEB" node - <<'NODE'
+const http = require("node:http");
+const https = require("node:https");
+
 const base = process.env.BASE_URL;
 const checkWeb = process.env.CHECK_WEB === "1";
 
-async function run() {
-  const h = await fetch(`${base}/api/v1/health`);
-  if (!h.ok) throw new Error(`/api/v1/health HTTP ${h.status}`);
-  const hj = await h.json();
-  if (hj?.ok !== true) throw new Error(`/api/v1/health unexpected payload: ${JSON.stringify(hj)}`);
+function get(urlStr) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const mod = u.protocol === "https:" ? https : http;
+    const req = mod.get(u, { timeout: 5000 }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => resolve({
+        status: res.statusCode || 0,
+        text: Buffer.concat(chunks).toString("utf8"),
+      }));
+    });
+    req.on("timeout", () => req.destroy(new Error(`timeout ${urlStr}`)));
+    req.on("error", reject);
+  });
+}
 
-  const c = await fetch(`${base}/categories.json`);
-  if (!c.ok) throw new Error(`/categories.json HTTP ${c.status}`);
-  const cj = await c.json();
+async function run() {
+  const h = await get(`${base}/api/v1/health`);
+  if (h.status !== 200) throw new Error(`/api/v1/health HTTP ${h.status}`);
+  const hj = JSON.parse(h.text);
+  if (hj?.ok !== true) throw new Error(`/api/v1/health unexpected payload: ${h.text}`);
+
+  const c = await get(`${base}/categories.json`);
+  if (c.status !== 200) throw new Error(`/categories.json HTTP ${c.status}`);
+  const cj = JSON.parse(c.text);
   const cats = cj?.category_list?.categories;
   if (!Array.isArray(cats) || cats.length === 0) {
     throw new Error("/categories.json missing categories");
   }
 
   if (checkWeb) {
-    const w = await fetch(`${base}/`);
-    if (!w.ok) throw new Error(`/ HTTP ${w.status}`);
-    const html = await w.text();
-    if (!html || html.trim().length < 20) throw new Error("/ returned empty body");
+    const w = await get(`${base}/`);
+    if (w.status !== 200) throw new Error(`/ HTTP ${w.status}`);
+    if (!w.text || w.text.trim().length < 20) throw new Error("/ returned empty body");
   }
 
   console.log(`[ok] ${base} (service=${hj.service}, version=${hj.version}, categories=${cats.length}, web=${checkWeb ? "ok" : "skip"})`);
