@@ -4,6 +4,10 @@
 /// 接入真实服务端时替换 [AppState.backend] 即可。
 library;
 
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -13,28 +17,61 @@ import 'login_page.dart';
 import 'models.dart';
 import 'theme.dart';
 
-void main() => runApp(CdutForumApp(state: AppState.fromEnvironment()));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(
+    CdutForumApp(
+      state: AppState.fromEnvironment(
+        prefs: await SharedPreferences.getInstance(),
+      ),
+    ),
+  );
+}
 
 class AppState extends ChangeNotifier {
-  AppState({ForumBackend? backend, this.accessClient})
-      : _backend = backend ?? DemoBackend();
+  final SharedPreferences? prefs;
+  String get _key => 'session:${accessClient?.baseUrl}';
 
-  /// 构建时通过 `--dart-define=BACKEND_URL=https://bbs.example.org`
-  /// （可配 `BACKEND_KEY=...`）切换到已部署的 Discourse 后端；否则离线演示。
-  factory AppState.fromEnvironment() {
-    const backendUrl = String.fromEnvironment('BACKEND_URL');
-    if (backendUrl.isEmpty) return AppState();
-    const backendKey = String.fromEnvironment('BACKEND_KEY');
+  AppState({ForumBackend? backend, this.accessClient, this.prefs})
+    : _backend = backend ?? DemoBackend() {
+    _themeMode =
+        ThemeMode.values
+            .where((m) => m.name == prefs?.getString('theme'))
+            .firstOrNull ??
+        ThemeMode.system;
+    if (accessClient == null) return;
+    final raw = prefs?.getString(_key);
+    if (raw != null) {
+      try {
+        final data = jsonDecode(raw);
+        if (data case {'token': String token, 'anonymousName': String name}
+            when token.isNotEmpty && name.isNotEmpty) {
+          _session = AccessSession(token: token, anonymousName: name);
+          _bind();
+        }
+      } on FormatException {
+        prefs?.remove(_key);
+      }
+    }
+  }
+
+  void _bind() {
+    final source = _backend;
+    if (source is DiscourseBackend) source.sessionToken = _session?.token;
+  }
+
+  factory AppState.fromEnvironment({SharedPreferences? prefs}) {
+    const url = String.fromEnvironment('BACKEND_URL');
+    if (url.isEmpty) return AppState(prefs: prefs);
     return AppState(
-      backend: DiscourseBackend(
-        baseUrl: backendUrl,
-        apiKey: backendKey.isEmpty ? null : backendKey,
-      ),
-      accessClient: AccessClient(baseUrl: backendUrl),
+      prefs: prefs,
+      backend: DiscourseBackend(baseUrl: url),
+      accessClient: AccessClient(baseUrl: url),
     );
   }
 
   ForumBackend _backend;
+
   /// 真实准入后端（可选）。
   final AccessClient? accessClient;
   ThemeMode _themeMode = ThemeMode.system;
@@ -48,16 +85,30 @@ class AppState extends ChangeNotifier {
 
   void setSession(AccessSession? session) {
     _session = session;
+    _bind();
+    if (session == null) {
+      prefs?.remove(_key);
+    } else if (accessClient != null) {
+      prefs?.setString(
+        _key,
+        jsonEncode({
+          'token': session.token,
+          'anonymousName': session.anonymousName,
+        }),
+      );
+    }
     notifyListeners();
   }
 
   void setThemeMode(ThemeMode mode) {
     _themeMode = mode;
+    prefs?.setString('theme', mode.name);
     notifyListeners();
   }
 
   /// 供后续接入真实接口时替换后端。
   void setBackend(ForumBackend backend) {
+    _session = null;
     _backend = backend;
     notifyListeners();
   }
@@ -119,78 +170,116 @@ class _ForumShellState extends State<ForumShell> {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final body = switch (_index) {
       0 => FeedPage(
-          state: widget.state,
-          categoryId: _categoryId,
-          onCategoryChanged: (id) => setState(() => _categoryId = id),
-        ),
+        state: widget.state,
+        categoryId: _categoryId,
+        onCategoryChanged: (id) => setState(() => _categoryId = id),
+      ),
       1 => CategoriesPage(
-          state: widget.state,
-          onSelect: (id) => setState(() {
-                _categoryId = id;
-                _index = 0;
-              }),
-        ),
+        state: widget.state,
+        onSelect: (id) => setState(() {
+          _categoryId = id;
+          _index = 0;
+        }),
+      ),
       2 => NotificationsPage(state: widget.state),
       _ => ProfilePage(state: widget.state),
     };
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_titles[_index], style: const TextStyle(fontWeight: FontWeight.w700)),
-        actions: [
-          if (widget.state.isDemo)
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '离线演示',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSecondaryContainer,
+    return PopScope(
+      canPop: _index == 0,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && _index != 0) setState(() => _index = 0);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            _titles[_index],
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          actions: [
+            if (widget.state.isDemo)
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.secondaryContainer,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '离线演示',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSecondaryContainer,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
+        body: wide
+            ? Row(
+                children: [
+                  NavigationRail(
+                    selectedIndex: _index,
+                    onDestinationSelected: (i) => setState(() => _index = i),
+                    labelType: NavigationRailLabelType.all,
+                    destinations: const [
+                      NavigationRailDestination(
+                        icon: Icon(Icons.forum_outlined),
+                        label: Text('发现'),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.grid_view_rounded),
+                        label: Text('版块'),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.notifications_none),
+                        label: Text('消息'),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.person_outline),
+                        label: Text('我的'),
+                      ),
+                    ],
+                  ),
+                  const VerticalDivider(width: 1),
+                  Expanded(child: body),
+                ],
+              )
+            : body,
+        bottomNavigationBar: wide
+            ? null
+            : NavigationBar(
+                selectedIndex: _index,
+                onDestinationSelected: (i) => setState(() => _index = i),
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.forum_outlined),
+                    label: '发现',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.grid_view_rounded),
+                    label: '版块',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.notifications_none),
+                    label: '消息',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.person_outline),
+                    label: '我的',
+                  ),
+                ],
+              ),
       ),
-      body: wide
-          ? Row(
-              children: [
-                NavigationRail(
-                  selectedIndex: _index,
-                  onDestinationSelected: (i) => setState(() => _index = i),
-                  labelType: NavigationRailLabelType.all,
-                  destinations: const [
-                    NavigationRailDestination(icon: Icon(Icons.forum_outlined), label: Text('发现')),
-                    NavigationRailDestination(icon: Icon(Icons.grid_view_rounded), label: Text('版块')),
-                    NavigationRailDestination(icon: Icon(Icons.notifications_none), label: Text('消息')),
-                    NavigationRailDestination(icon: Icon(Icons.person_outline), label: Text('我的')),
-                  ],
-                ),
-                const VerticalDivider(width: 1),
-                Expanded(child: body),
-              ],
-            )
-          : body,
-      bottomNavigationBar: wide
-          ? null
-          : NavigationBar(
-              selectedIndex: _index,
-              onDestinationSelected: (i) => setState(() => _index = i),
-              destinations: const [
-                NavigationDestination(icon: Icon(Icons.forum_outlined), label: '发现'),
-                NavigationDestination(icon: Icon(Icons.grid_view_rounded), label: '版块'),
-                NavigationDestination(icon: Icon(Icons.notifications_none), label: '消息'),
-                NavigationDestination(icon: Icon(Icons.person_outline), label: '我的'),
-              ],
-            ),
     );
   }
 }
@@ -213,7 +302,13 @@ class FeedPage extends StatefulWidget {
 }
 
 class _FeedPageState extends State<FeedPage> {
-  late Future<(List<ForumCategory>, List<ForumTopic>)> _future;
+  final input = TextEditingController();
+  Timer? debounce;
+  int generation = 0;
+  List<ForumCategory> categories = [];
+  List<ForumTopic> topics = [];
+  Object? error;
+  bool loading = true;
 
   @override
   void initState() {
@@ -222,40 +317,101 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   @override
+  void dispose() {
+    debounce?.cancel();
+    input.dispose();
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(FeedPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.categoryId != widget.categoryId) _load();
   }
 
-  void _load() {
-    _future = Future.wait([
-      widget.state.backend.categories(),
-      widget.state.backend.topics(categoryId: widget.categoryId),
-    ]).then((values) => (
-          values[0] as List<ForumCategory>,
-          values[1] as List<ForumTopic>,
-        ));
+  void _search(String value) {
+    debounce?.cancel();
+    generation++;
+    setState(() {
+      topics = [];
+      error = null;
+      loading = true;
+    });
+    if (value.trim().isEmpty) {
+      _load();
+    } else {
+      debounce = Timer(const Duration(milliseconds: 350), _load);
+    }
   }
 
-  Future<void> _refresh() async {
-    setState(_load);
-    await _future;
+  Future<void> _load({bool refresh = false}) async {
+    debounce?.cancel();
+    final current = ++generation;
+    final backend = widget.state.backend;
+    final id = widget.categoryId;
+    final query = input.text.trim();
+    setState(() {
+      loading = true;
+      error = null;
+      if (!refresh) topics = [];
+    });
+    try {
+      if (categories.isEmpty || refresh) {
+        final list = await backend.categories();
+        if (!mounted || current != generation) return;
+        categories = list;
+      }
+      final result = query.isEmpty
+          ? await backend.topics(categoryId: id)
+          : await backend.search(query);
+      if (!mounted || current != generation) return;
+      setState(() {
+        topics = result.where((t) => id == null || t.categoryId == id).toList();
+        loading = false;
+      });
+    } catch (e) {
+      if (mounted && current == generation) {
+        setState(() {
+          error = e;
+          loading = false;
+        });
+      }
+    }
   }
 
   @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<(List<ForumCategory>, List<ForumTopic>)>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final (categories, topics) = snapshot.data!;
-        return RefreshIndicator(
-          onRefresh: _refresh,
+  Widget build(BuildContext context) => Column(
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+        child: TextField(
+          controller: input,
+          textInputAction: TextInputAction.search,
+          onChanged: _search,
+          onSubmitted: (_) => _load(),
+          decoration: InputDecoration(
+            hintText: '搜索话题',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: input.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: '清空搜索',
+                    icon: const Icon(Icons.close),
+                    onPressed: () {
+                      input.clear();
+                      _search('');
+                    },
+                  ),
+          ),
+        ),
+      ),
+      Expanded(
+        child: RefreshIndicator(
+          onRefresh: () => _load(refresh: true),
           child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
             children: [
               _CategoryFilter(
                 categories: categories,
@@ -263,21 +419,39 @@ class _FeedPageState extends State<FeedPage> {
                 onSelected: widget.onCategoryChanged,
               ),
               const SizedBox(height: 12),
-              if (topics.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 64),
-                  child: Center(child: Text('这个版块还没有话题')),
+              if (loading) const LinearProgressIndicator(),
+              if (error != null) _Retry(error!, () => _load(refresh: true)),
+              if (!loading && error == null && topics.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(36),
+                  child: Center(
+                    child: Text(
+                      input.text.trim().isEmpty
+                          ? '这个版块还没有话题'
+                          : '没有匹配的话题，试试其他关键词',
+                    ),
+                  ),
                 ),
               for (final topic in topics) ...[
                 TopicCard(
                   topic: topic,
-                  category: categories.firstWhere(
-                    (c) => c.id == topic.categoryId,
-                    orElse: () => categories.first,
-                  ),
-                  onTap: () => Navigator.of(context).push(
+                  category:
+                      categories
+                          .where((c) => c.id == topic.categoryId)
+                          .firstOrNull ??
+                      const ForumCategory(
+                        id: 0,
+                        name: '其他',
+                        slug: '',
+                        description: '',
+                        color: 0xff0e6f6b,
+                        topicCount: 0,
+                      ),
+                  onTap: () => Navigator.push(
+                    context,
                     MaterialPageRoute(
-                      builder: (_) => ThreadPage(state: widget.state, topicId: topic.id),
+                      builder: (_) =>
+                          ThreadPage(state: widget.state, topicId: topic.id),
                     ),
                   ),
                 ),
@@ -285,10 +459,38 @@ class _FeedPageState extends State<FeedPage> {
               ],
             ],
           ),
-        );
-      },
-    );
-  }
+        ),
+      ),
+    ],
+  );
+}
+
+class _Retry extends StatelessWidget {
+  const _Retry(this.error, this.retry);
+  final Object error;
+  final VoidCallback retry;
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            error is FormatException &&
+                    (error as FormatException).source == null
+                ? (error as FormatException).message
+                : '加载失败，请检查网络或服务状态',
+          ),
+          TextButton.icon(
+            onPressed: retry,
+            icon: const Icon(Icons.refresh),
+            label: const Text('重试'),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _CategoryFilter extends StatelessWidget {
@@ -309,13 +511,18 @@ class _CategoryFilter extends StatelessWidget {
       child: Row(
         children: [
           _chip(context, label: '全部', value: null),
-          for (final c in categories) _chip(context, label: c.name, value: c.id),
+          for (final c in categories)
+            _chip(context, label: c.name, value: c.id),
         ],
       ),
     );
   }
 
-  Widget _chip(BuildContext context, {required String label, required int? value}) {
+  Widget _chip(
+    BuildContext context, {
+    required String label,
+    required int? value,
+  }) {
     final active = selected == value;
     return Padding(
       padding: const EdgeInsets.only(right: 8),
@@ -357,10 +564,17 @@ class TopicCard extends StatelessWidget {
                   if (topic.isPinned)
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
-                      child: Icon(Icons.push_pin_rounded, size: 15, color: scheme.secondary),
+                      child: Icon(
+                        Icons.push_pin_rounded,
+                        size: 15,
+                        color: scheme.secondary,
+                      ),
                     ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
                     decoration: BoxDecoration(
                       color: Color(category.color).withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(999),
@@ -377,7 +591,10 @@ class TopicCard extends StatelessWidget {
                   const Spacer(),
                   Text(
                     formatRelative(topic.lastPostedAt),
-                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ],
               ),
@@ -386,7 +603,11 @@ class TopicCard extends StatelessWidget {
                 topic.title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, height: 1.35),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  height: 1.35,
+                ),
               ),
               if (topic.excerpt.isNotEmpty) ...[
                 const SizedBox(height: 4),
@@ -394,17 +615,28 @@ class TopicCard extends StatelessWidget {
                   topic.excerpt,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13.5, height: 1.5, color: scheme.onSurfaceVariant),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.5,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ],
               const SizedBox(height: 10),
               Row(
                 children: [
-                  Icon(Icons.face_rounded, size: 15, color: scheme.onSurfaceVariant),
+                  Icon(
+                    Icons.face_rounded,
+                    size: 15,
+                    color: scheme.onSurfaceVariant,
+                  ),
                   const SizedBox(width: 4),
                   Text(
                     topic.author.anonymousName,
-                    style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                   if (topic.author.badge != null) ...[
                     const SizedBox(width: 6),
@@ -431,7 +663,10 @@ class TopicCard extends StatelessWidget {
       children: [
         Icon(icon, size: 14, color: scheme.onSurfaceVariant),
         const SizedBox(width: 3),
-        Text('$value', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+        Text(
+          '$value',
+          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+        ),
       ],
     );
   }
@@ -449,7 +684,9 @@ class ThreadPage extends StatefulWidget {
 }
 
 class _ThreadPageState extends State<ThreadPage> {
-  late final Future<ForumThread> _future = widget.state.backend.thread(widget.topicId);
+  late Future<ForumThread> _future = widget.state.backend.thread(
+    widget.topicId,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -461,6 +698,14 @@ class _ThreadPageState extends State<ThreadPage> {
           if (snapshot.connectionState != ConnectionState.done) {
             return const Center(child: CircularProgressIndicator());
           }
+          if (snapshot.hasError) {
+            return _Retry(
+              snapshot.error!,
+              () => setState(
+                () => _future = widget.state.backend.thread(widget.topicId),
+              ),
+            );
+          }
           final thread = snapshot.data!;
           final scheme = Theme.of(context).colorScheme;
           return ListView(
@@ -468,14 +713,24 @@ class _ThreadPageState extends State<ThreadPage> {
             children: [
               Text(
                 thread.topic.title,
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, height: 1.3),
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  height: 1.3,
+                ),
               ),
               const SizedBox(height: 8),
               Text(
                 '${thread.topic.author.anonymousName} · ${formatRelative(thread.topic.createdAt)} · ${thread.posts.length} 楼',
-                style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
               const SizedBox(height: 16),
+              const Text('当前为只读联调阶段，发帖/回复开放后接入'),
+              const SizedBox(height: 12),
+              if (thread.posts.isEmpty) const Text('暂无楼层'),
               for (final post in thread.posts) ...[
                 Card(
                   child: Padding(
@@ -496,34 +751,67 @@ class _ThreadPageState extends State<ThreadPage> {
                             const SizedBox(width: 8),
                             Text(
                               post.author.anonymousName,
-                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                             if (post.author.badge != null)
                               Padding(
                                 padding: const EdgeInsets.only(left: 6),
                                 child: Text(
                                   post.author.badge!,
-                                  style: TextStyle(fontSize: 12, color: scheme.secondary),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: scheme.secondary,
+                                  ),
                                 ),
                               ),
                             const Spacer(),
                             Text(
                               formatRelative(post.createdAt),
-                              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant,
+                              ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 8),
-                        Text(post.body, style: const TextStyle(fontSize: 15, height: 1.7)),
+                        SelectionArea(
+                          child: Text(
+                            post.body
+                                .replaceAll(
+                                  RegExp(
+                                    r'<br\s*/?>|</p>',
+                                    caseSensitive: false,
+                                  ),
+                                  '\n',
+                                )
+                                .replaceAll(RegExp(r'<[^>]+>'), '')
+                                .replaceAll('&lt;', '<')
+                                .replaceAll('&gt;', '>')
+                                .replaceAll('&amp;', '&')
+                                .trim(),
+                            style: const TextStyle(fontSize: 15, height: 1.7),
+                          ),
+                        ),
                         const SizedBox(height: 8),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
-                            Icon(Icons.favorite_border, size: 15, color: scheme.onSurfaceVariant),
+                            Icon(
+                              Icons.favorite_border,
+                              size: 15,
+                              color: scheme.onSurfaceVariant,
+                            ),
                             const SizedBox(width: 4),
                             Text(
                               '${post.likeCount}',
-                              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant,
+                              ),
                             ),
                           ],
                         ),
@@ -543,7 +831,11 @@ class _ThreadPageState extends State<ThreadPage> {
 
 /// 版块导览。
 class CategoriesPage extends StatefulWidget {
-  const CategoriesPage({super.key, required this.state, required this.onSelect});
+  const CategoriesPage({
+    super.key,
+    required this.state,
+    required this.onSelect,
+  });
 
   final AppState state;
   final ValueChanged<int> onSelect;
@@ -553,7 +845,7 @@ class CategoriesPage extends StatefulWidget {
 }
 
 class _CategoriesPageState extends State<CategoriesPage> {
-  late final Future<List<ForumCategory>> _future = widget.state.backend.categories();
+  late Future<List<ForumCategory>> _future = widget.state.backend.categories();
 
   @override
   Widget build(BuildContext context) {
@@ -562,6 +854,12 @@ class _CategoriesPageState extends State<CategoriesPage> {
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return _Retry(
+            snapshot.error!,
+            () => setState(() => _future = widget.state.backend.categories()),
+          );
         }
         final categories = snapshot.data!;
         return ListView.separated(
@@ -594,14 +892,19 @@ class _CategoriesPageState extends State<CategoriesPage> {
                           children: [
                             Text(
                               c.name,
-                              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
+                              style: const TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               c.description,
                               style: TextStyle(
                                 fontSize: 13,
-                                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
                               ),
                             ),
                           ],
@@ -638,7 +941,8 @@ class NotificationsPage extends StatefulWidget {
 }
 
 class _NotificationsPageState extends State<NotificationsPage> {
-  late final Future<List<ForumNotification>> _future = widget.state.backend.notifications();
+  late Future<List<ForumNotification>> _future = widget.state.backend
+      .notifications();
 
   @override
   Widget build(BuildContext context) {
@@ -648,7 +952,15 @@ class _NotificationsPageState extends State<NotificationsPage> {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
         }
+        if (snapshot.hasError) {
+          return _Retry(
+            snapshot.error!,
+            () =>
+                setState(() => _future = widget.state.backend.notifications()),
+          );
+        }
         final items = snapshot.data!;
+        if (items.isEmpty) return const Center(child: Text('暂无消息'));
         return ListView.separated(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           itemCount: items.length,
@@ -663,11 +975,27 @@ class _NotificationsPageState extends State<NotificationsPage> {
             };
             return Card(
               child: ListTile(
+                onTap: n.topicId <= 0
+                    ? null
+                    : () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ThreadPage(
+                            state: widget.state,
+                            topicId: n.topicId,
+                          ),
+                        ),
+                      ),
                 leading: CircleAvatar(
-                  backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                  backgroundColor: Theme.of(context)
+                      .colorScheme
+                      .primaryContainer,
                   child: Icon(icon, size: 20),
                 ),
-                title: Text(n.excerpt, style: const TextStyle(fontSize: 14, height: 1.45)),
+                title: Text(
+                  n.excerpt,
+                  style: const TextStyle(fontSize: 14, height: 1.45),
+                ),
                 subtitle: Text(
                   '${n.actor.anonymousName} · ${formatRelative(n.createdAt)}',
                   style: const TextStyle(fontSize: 12),
@@ -722,30 +1050,44 @@ class ProfilePage extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        state.session?.anonymousName ?? '砚湖-4821',
-                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                        state.session?.anonymousName ??
+                            (state.isDemo ? '砚湖-4821' : '访客'),
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        state.session != null ? '已通过准入验证 · 匿名身份' : '匿名身份 · 在校生',
+                        state.session != null ? '已通过准入验证 · 匿名身份' : '登录后使用匿名身份',
                         style: const TextStyle(fontSize: 12.5),
                       ),
                     ],
                   ),
                 ),
-                Chip(label: Text(state.isDemo ? '演示模式' : '已连接')),
+                Chip(label: Text(state.isDemo ? '演示模式' : '公网模式')),
               ],
             ),
           ),
         ),
         const SizedBox(height: 12),
+        if (state.backend case DiscourseBackend source) _Health(source),
+        if (state.session != null)
+          ListTile(
+            leading: const Icon(Icons.logout),
+            title: const Text('退出登录'),
+            onTap: () => state.setSession(null),
+          ),
         const Card(
           child: Padding(
             padding: EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('谁能使用', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                Text(
+                  '谁能使用',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
                 SizedBox(height: 6),
                 Text(
                   '仅限成都理工大学在读学生、校友与教职工。\n注册需要校园邮箱（@stu.cdut.edu.cn / @cdut.edu.cn）或有效邀请码，'
@@ -757,25 +1099,26 @@ class ProfilePage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.login_rounded),
-            title: const Text('加入 / 登录'),
-            subtitle: const Text('校园邮箱验证码 · 统一身份认证 · 校友邀请码'),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute<bool>(
-                  builder: (_) => LoginPage(
-                    backend: state.backend,
-                    accessClient: state.accessClient,
-                    onSession: (session) => state.setSession(session),
+        if (state.session == null)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.login_rounded),
+              title: const Text('加入 / 登录'),
+              subtitle: const Text('校园邮箱验证码 · 统一身份认证 · 校友邀请码'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute<bool>(
+                    builder: (_) => LoginPage(
+                      backend: state.backend,
+                      accessClient: state.accessClient,
+                      onSession: (session) => state.setSession(session),
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
-        ),
         const SizedBox(height: 12),
         Card(
           child: Padding(
@@ -785,9 +1128,13 @@ class ProfilePage extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.dark_mode_outlined),
                   title: const Text('主题'),
-                  trailing: SegmentedButton<ThemeMode>(
+                  subtitle: SegmentedButton<ThemeMode>(
+                    showSelectedIcon: false,
                     segments: const [
-                      ButtonSegment(value: ThemeMode.system, label: Text('跟随系统')),
+                      ButtonSegment(
+                        value: ThemeMode.system,
+                        label: Text('跟随系统'),
+                      ),
                       ButtonSegment(value: ThemeMode.light, label: Text('浅色')),
                       ButtonSegment(value: ThemeMode.dark, label: Text('深色')),
                     ],
@@ -799,7 +1146,7 @@ class ProfilePage extends StatelessWidget {
                 const ListTile(
                   leading: Icon(Icons.privacy_tip_outlined),
                   title: Text('隐私与社区规则'),
-                  subtitle: Text('不收集 jAccount 密码 · 匿名不回溯 · 可注销'),
+                  subtitle: Text('不收集学校密码，对外仅展示匿名号'),
                 ),
               ],
             ),
@@ -808,4 +1155,36 @@ class ProfilePage extends StatelessWidget {
       ],
     );
   }
+}
+
+class _Health extends StatefulWidget {
+  const _Health(this.backend);
+  final DiscourseBackend backend;
+  @override
+  State<_Health> createState() => _HealthState();
+}
+
+class _HealthState extends State<_Health> {
+  late Future<String> check = widget.backend.health();
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String>(
+    future: check,
+    builder: (context, snapshot) => Card(
+      child: ListTile(
+        title: Text(
+          snapshot.connectionState != ConnectionState.done
+              ? '检查连接中…'
+              : snapshot.hasError
+              ? '服务不可用，请检查网络'
+              : '服务正常 · ${snapshot.data}',
+        ),
+        subtitle: SelectableText(widget.backend.baseUrl),
+        trailing: IconButton(
+          tooltip: '重新检测',
+          icon: const Icon(Icons.refresh),
+          onPressed: () => setState(() => check = widget.backend.health()),
+        ),
+      ),
+    ),
+  );
 }

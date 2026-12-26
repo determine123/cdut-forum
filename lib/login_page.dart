@@ -53,15 +53,12 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  bool _isCdutEmail(String email) {
-    final domain = email.split('@').last.toLowerCase();
-    return domain == 'stu.cdut.edu.cn' || domain == 'cdut.edu.cn';
-  }
-
   Future<void> _sendCode() async {
     final email = _emailController.text.trim();
-    if (!_isCdutEmail(email)) {
-      setState(() => _emailMessage = '仅支持成都理工大学校园邮箱（@stu.cdut.edu.cn / @cdut.edu.cn）');
+    if (!isCampusEmail(email)) {
+      setState(
+        () => _emailMessage = '仅支持成都理工大学校园邮箱（@stu.cdut.edu.cn / @cdut.edu.cn）',
+      );
       return;
     }
     setState(() {
@@ -76,7 +73,7 @@ class _LoginPageState extends State<LoginPage> {
         setState(() {
           _sendingCode = false;
           _codeSent = true;
-          _emailMessage = '验证码已发送至 $email（请查收校园邮箱，10 分钟内有效）';
+          _emailMessage = '验证码已发送至校园邮箱（请查收校园邮箱，10 分钟内有效）';
         });
       } on AccessException catch (e) {
         if (!mounted) return;
@@ -93,13 +90,13 @@ class _LoginPageState extends State<LoginPage> {
     setState(() {
       _sendingCode = false;
       _codeSent = true;
-      _emailMessage = '验证码已发送至 $email（演示模式未真实发信）';
+      _emailMessage = '验证码已发送至校园邮箱（演示模式未真实发信）';
     });
   }
 
   Future<void> _submitEmail() async {
     final email = _emailController.text.trim();
-    if (!_isCdutEmail(email)) {
+    if (!isCampusEmail(email)) {
       setState(() => _emailMessage = '仅支持成都理工大学校园邮箱');
       return;
     }
@@ -114,10 +111,11 @@ class _LoginPageState extends State<LoginPage> {
           email: email,
           code: _codeController.text.trim(),
         );
-        widget.onSession?.call(session);
         if (!mounted) return;
+        widget.onSession?.call(session);
         Navigator.of(context).pop(true);
       } on AccessException catch (e) {
+        if (!mounted) return;
         setState(() => _emailMessage = e.message);
       }
       return;
@@ -146,8 +144,8 @@ class _LoginPageState extends State<LoginPage> {
     if (client != null) {
       try {
         final session = await client.verifyInvite(code);
-        widget.onSession?.call(session);
         if (!mounted) return;
+        widget.onSession?.call(session);
         Navigator.of(context).pop(true);
       } on AccessException catch (e) {
         if (!mounted) return;
@@ -170,8 +168,7 @@ class _LoginPageState extends State<LoginPage> {
   /// 本应用不接触、不保存学校密码。认证成功后 CAS 会带 ticket 回调
   /// 已登记的 service 地址，由论坛后端校验并换发本论坛会话。
   Future<void> _openCas(BuildContext context) async {
-    const callback = 'https://bbs.example.org/auth/cas/callback';
-    final url = CdutSsoEndpoints.loginUrl(callback);
+    const url = '${CdutSsoEndpoints.casBase}/login';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -179,7 +176,7 @@ class _LoginPageState extends State<LoginPage> {
         content: const Text(
           '将打开成都理工大学官方认证页（cas.paas.cdut.edu.cn）。\n\n'
           '请在官方页面输入砚湖易办账号与密码——本应用不会接触、也不会保存你的学校密码。\n\n'
-          '认证成功后会自动回到本论坛。',
+          '论坛暂未接通认证回调，请使用校园邮箱或邀请码登录论坛。',
         ),
         actions: [
           TextButton(
@@ -194,11 +191,14 @@ class _LoginPageState extends State<LoginPage> {
       ),
     );
     if (confirmed != true || !context.mounted) return;
-    final opened = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    final opened = await launchUrl(
+      Uri.parse(url),
+      mode: LaunchMode.externalApplication,
+    );
     if (!opened && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('无法打开学校统一身份认证页面，请检查浏览器或网络')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('无法打开学校统一身份认证页面，请检查浏览器或网络')));
     }
   }
 
@@ -226,7 +226,11 @@ class _LoginPageState extends State<LoginPage> {
                     '仅限成都理工大学在读学生、校友与教职工。'
                     '本应用不会要求你输入砚湖易办 / 统一身份认证密码；'
                     '学号仅用于身份核验，对外只显示匿名号。',
-                    style: TextStyle(fontSize: 13, height: 1.55, color: scheme.onSurface),
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.55,
+                      color: scheme.onSurface,
+                    ),
                   ),
                 ),
               ],
@@ -269,7 +273,11 @@ class _LoginPageState extends State<LoginPage> {
                       const SizedBox(width: 10),
                       OutlinedButton(
                         onPressed: _sendingCode ? null : _sendCode,
-                        child: Text(_sendingCode ? '发送中…' : (_codeSent ? '重新发送' : '获取验证码')),
+                        child: Text(
+                          _sendingCode
+                              ? '发送中…'
+                              : (_codeSent ? '重新发送' : '获取验证码'),
+                        ),
                       ),
                     ],
                   ),
@@ -305,7 +313,11 @@ class _LoginPageState extends State<LoginPage> {
                   Text(
                     '需由学校网络与信息化处正式接入后启用。启用后跳转学校官方认证页完成登录，'
                     '本应用不接触、不保存你的学校账号密码。',
-                    style: TextStyle(fontSize: 13.5, height: 1.55, color: scheme.onSurfaceVariant),
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.55,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   SizedBox(
@@ -332,7 +344,11 @@ class _LoginPageState extends State<LoginPage> {
                 children: [
                   Text(
                     '毕业校友邮箱可能已停用，可凭学籍证明等材料向管理员申请一次性邀请码。',
-                    style: TextStyle(fontSize: 13.5, height: 1.55, color: scheme.onSurfaceVariant),
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.55,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                   const SizedBox(height: 10),
                   Row(
@@ -342,7 +358,9 @@ class _LoginPageState extends State<LoginPage> {
                           controller: _inviteController,
                           decoration: const InputDecoration(
                             labelText: '邀请码',
-                            prefixIcon: Icon(Icons.confirmation_number_outlined),
+                            prefixIcon: Icon(
+                              Icons.confirmation_number_outlined,
+                            ),
                             border: OutlineInputBorder(),
                           ),
                         ),
@@ -358,7 +376,10 @@ class _LoginPageState extends State<LoginPage> {
                     const SizedBox(height: 8),
                     Text(
                       _inviteMessage!,
-                      style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
                   ],
                 ],
@@ -369,7 +390,11 @@ class _LoginPageState extends State<LoginPage> {
           Text(
             '注意：本应用不接入任何第三方校园平台的账号体系。请勿在任何非学校官方页面输入砚湖易办或统一身份认证密码。',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11.5, height: 1.6, color: scheme.onSurfaceVariant),
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.6,
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),

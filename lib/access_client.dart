@@ -8,8 +8,14 @@
 library;
 
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:http/http.dart' as http;
+
+bool isCampusEmail(String email) => RegExp(
+  r'^[^@\s]+@(?:stu\.)?cdut\.edu\.cn$',
+  caseSensitive: false,
+).hasMatch(email);
 
 class AccessSession {
   const AccessSession({required this.token, required this.anonymousName});
@@ -27,20 +33,33 @@ class AccessException implements Exception {
 }
 
 class AccessClient {
-  AccessClient({required this.baseUrl, http.Client? httpClient})
-      : _http = httpClient ?? http.Client(),
-        _base = Uri.parse(baseUrl.endsWith('/') ? baseUrl : '$baseUrl/');
+  AccessClient({
+    required this.baseUrl,
+    http.Client? httpClient,
+    this.timeout = const Duration(seconds: 15),
+  }) : _http = httpClient ?? http.Client(),
+       _base = Uri.parse(baseUrl.endsWith('/') ? baseUrl : '$baseUrl/');
 
+  final Duration timeout;
   final String baseUrl;
   final http.Client _http;
   final Uri _base;
 
   Future<void> requestEmailCode(String email) async {
-    await _post('/auth/email/request', {'email': email});
+    if (!isCampusEmail(email)) throw const AccessException('仅支持成都理工大学校园邮箱');
+    final json = await _post('/auth/email/request', {'email': email});
+    if (json['sent'] != true) throw const AccessException('未能发送验证码，请重试');
   }
 
-  Future<AccessSession> verifyEmailCode({required String email, required String code}) async {
-    final json = await _post('/auth/email/verify', {'email': email, 'code': code});
+  Future<AccessSession> verifyEmailCode({
+    required String email,
+    required String code,
+  }) async {
+    if (!isCampusEmail(email)) throw const AccessException('仅支持成都理工大学校园邮箱');
+    final json = await _post('/auth/email/verify', {
+      'email': email,
+      'code': code,
+    });
     return _session(json);
   }
 
@@ -49,16 +68,34 @@ class AccessClient {
     return _session(json);
   }
 
-  Future<Map<String, dynamic>> _post(String path, Map<String, String> body) async {
-    final response = await _http.post(
-      _base.resolve(path),
-      headers: const {'Content-Type': 'application/json', 'Accept': 'application/json'},
-      body: jsonEncode(body),
-    );
+  Future<Map<String, dynamic>> _post(
+    String path,
+    Map<String, String> body,
+  ) async {
+    late http.Response response;
+    try {
+      response = await _http
+          .post(
+            _base.resolve(path),
+            headers: const {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode(body),
+          )
+          .timeout(timeout);
+    } on TimeoutException {
+      throw const AccessException('连接超时，请稍后重试');
+    } on http.ClientException {
+      throw const AccessException('无法连接服务，请检查网络后重试');
+    }
     final decoded = _decode(response);
     if (response.statusCode >= 400) {
-      throw AccessException((decoded['error'] ?? '请求失败（HTTP ${response.statusCode}）').toString());
+      throw AccessException(
+        (decoded['error'] ?? '请求失败（HTTP ${response.statusCode}）').toString(),
+      );
     }
+    if (decoded['ok'] != true) throw const AccessException('服务响应异常，请重试');
     return decoded;
   }
 
