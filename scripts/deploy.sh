@@ -182,6 +182,7 @@ $SUDO mkdir -p "${APP_DIR}/server" "${APP_DIR}/$(dirname "${WEB_SRC}")"
 if [[ "${REPO_DIR}/server/server.mjs" != "${APP_DIR}/server/server.mjs" ]]; then
   $SUDO cp "${REPO_DIR}/server/server.mjs" "${APP_DIR}/server/server.mjs"
   $SUDO cp "${REPO_DIR}/server/smtp.mjs" "${APP_DIR}/server/smtp.mjs"
+  $SUDO cp "${REPO_DIR}/server/store.mjs" "${APP_DIR}/server/store.mjs"
 fi
 if [[ "${REPO_DIR}/${WEB_SRC}" != "${APP_DIR}/${WEB_SRC}" ]]; then
   $SUDO rm -rf "${APP_DIR}/${WEB_SRC}"

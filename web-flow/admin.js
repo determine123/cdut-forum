@@ -100,7 +100,7 @@ export async function renderAdmin(ctx) {
       h('div', {},
         h('strong', { style: 'font-size:16px;' }, `审核与管理后台 · v${overview.version}`),
         h('p', { class: 'profile-sub', style: 'margin:4px 0 0;' },
-          `持久化：${overview.persistence ? '已开启' : '内存模式'} · 校园邮箱发信：${overview.smtpConfigured ? 'SMTP 已启用' : '服务端日志模式（未配 SMTP）'}`),
+          `存储引擎：${overview.storageEngine || (overview.persistence ? '已开启' : '内存模式')} · 校园邮箱发信：${overview.smtpConfigured ? 'SMTP 已启用' : '服务端日志模式（未配 SMTP）'}`),
       ),
       h('button', {
         type: 'button',

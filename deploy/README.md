@@ -7,7 +7,8 @@
 - **可选切回 Flutter Web**：如需托管 `build/web/`，先在装有 Flutter 的机器构建并上传 `build/web/`，再在 `deploy/.env` 中设置 `WEB_SRC=build/web` 或传参 `--web-dir build/web`。
 
 > **重要合规与过渡期边界**
-> - 服务端已支持原子 JSON 持久化（`DATA_FILE`，systemd 通过 `StateDirectory=cdut-forum` 写入 `/var/lib/cdut-forum/data.json`），重启保留话题、楼层、会话、点赞、举报与已用邀请码哈希；持久化文件**不保存明文密码、不保存明文邮箱、不保存明文邀请码**。
+> - 服务端已支持 **Node 22 原生 SQLite WAL 持久化**（默认 `DATA_FILE=/var/lib/cdut-forum/data.sqlite`，也兼容 `.json`；从旧版 `data.json` 切换到 `data.sqlite` 时自动迁移历史数据），重启保留全部话题、楼层、评课、成理传承、会话、点赞、举报、动态邀请码与审计日志；**不保存明文密码、明文邮箱与明文邀请码**。
+> - 每日自动备份：`deploy/cdut-forum-backup.timer` 每日 03:15 调用 `scripts/backup.sh` 执行 SQLite 在线热备 + `PRAGMA integrity_check` + gzip 压缩（保留最近 14 天至 `/var/lib/cdut-forum/backups/`，零常驻内存）。恢复命令：`sudo systemctl stop cdut-forum && gunzip -c /var/lib/cdut-forum/backups/<file>.sqlite.gz | sudo tee /var/lib/cdut-forum/data.sqlite >/dev/null && sudo chown cdut-forum:cdut-forum /var/lib/cdut-forum/data.sqlite && sudo systemctl start cdut-forum`。
 > - 生产模式（`NODE_ENV=production`）已默认**禁用** `POST /auth/invite/reset`（返回 `403`），并内置基础防刷限流；配置 `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` 后校园邮箱验证码自动经原生 TLS/STARTTLS SMTP 真发邮件，未配置时回退服务端日志模式。
 > - 配置随机 `ADMIN_TOKEN` 后可访问网页端 `#/admin` 处理举报/版权下架、批量签发一次性邀请码与查看审核日志；未配置时管理接口自动关闭（`503`）。
 > - 请在 `deploy/.env` / `/etc/cdut-forum.env` 中配置随机 `CDUT_INVITE_CODE` 与 `ADMIN_TOKEN`；校园邮箱白名单保持 `@stu.cdut.edu.cn` / `@cdut.edu.cn`。

@@ -530,3 +530,117 @@ test("审核与管理后台：未配置 503、错误令牌 401、签发动态邀
     await new Promise((r) => s.close(r));
   }
 });
+
+test("SQLite WAL 持久化重启不丢数据且支持在线热备与完整性校验", async () => {
+  const { DatabaseSync, backup } = await import("node:sqlite");
+  const dir = await mkdtemp(path.join(tmpdir(), "cdut-sqlite-"));
+  const dbPath = path.join(dir, "data.sqlite");
+  const snapPath = path.join(dir, "snap.sqlite");
+  let a1; let s1; let a2; let s2;
+  try {
+    a1 = createApp({ dataFile: dbPath, isProd: true, adminToken: "tok", inviteCode: "CDUT-SQL1", rateLimit: false });
+    s1 = http.createServer(a1);
+    await new Promise((r) => s1.listen(0, "127.0.0.1", r));
+    const u1 = `http://127.0.0.1:${s1.address().port}`;
+
+    const h = await (await fetch(u1 + "/api/v1/health")).json();
+    assert.equal(h.storageEngine, "sqlite");
+    assert.equal(h.persistence, true);
+
+    const login = await (await fetch(u1 + "/auth/invite/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "CDUT-SQL1", role: "grad" }),
+    })).json();
+    const userHdr = { "Content-Type": "application/json", Authorization: `Bearer ${login.token}` };
+
+    const created = await (await fetch(u1 + "/topics", {
+      method: "POST",
+      headers: userHdr,
+      body: JSON.stringify({ title: "SQLite 持久化校验贴", category_id: 3, raw: "验证 WAL 重启与在线热备" }),
+    })).json();
+    const tid = created.topic.id;
+
+    // 在服务运行期间执行在线热备（不停止服务）
+    const ro = new DatabaseSync(dbPath, { open: true, readOnly: true });
+    await backup(ro, snapPath);
+    ro.close();
+
+    const checkDb = new DatabaseSync(snapPath, { readOnly: true });
+    const integrity = checkDb.prepare("PRAGMA integrity_check").get();
+    checkDb.close();
+    assert.equal(integrity.integrity_check, "ok");
+
+    await new Promise((r) => s1.close(r));
+    a1.close();
+    s1 = null; a1 = null;
+
+    // 重启并验证完整恢复
+    a2 = createApp({ dataFile: dbPath, isProd: true, adminToken: "tok", inviteCode: "CDUT-SQL1", rateLimit: false });
+    s2 = http.createServer(a2);
+    await new Promise((r) => s2.listen(0, "127.0.0.1", r));
+    const u2 = `http://127.0.0.1:${s2.address().port}`;
+
+    const thread = await (await fetch(u2 + `/t/${tid}.json`)).json();
+    assert.equal(thread.title, "SQLite 持久化校验贴");
+
+    const me = await (await fetch(u2 + "/auth/me", { headers: { Authorization: `Bearer ${login.token}` } })).json();
+    assert.equal(me.authenticated, true);
+    assert.equal(me.role, "grad");
+  } finally {
+    if (s1) await new Promise((r) => s1.close(r));
+    if (a1) a1.close();
+    if (s2) await new Promise((r) => s2.close(r));
+    if (a2) a2.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("从旧版 data.json 自动无缝迁移至 data.sqlite", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "cdut-migrate-"));
+  const jsonPath = path.join(dir, "data.json");
+  const dbPath = path.join(dir, "data.sqlite");
+  let a1; let s1; let a2; let s2;
+  try {
+    // 先用 JSON 模式写入数据
+    a1 = createApp({ dataFile: jsonPath, inviteCode: "CDUT-MIG1", rateLimit: false });
+    s1 = http.createServer(a1);
+    await new Promise((r) => s1.listen(0, "127.0.0.1", r));
+    const u1 = `http://127.0.0.1:${s1.address().port}`;
+    const login = await (await fetch(u1 + "/auth/invite/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "CDUT-MIG1" }),
+    })).json();
+    const created = await (await fetch(u1 + "/topics", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${login.token}` },
+      body: JSON.stringify({ title: "旧版 JSON 自动迁移测试", category_id: 1, raw: "切到 SQLite 后应自动继承" }),
+    })).json();
+    const tid = created.topic.id;
+    await new Promise((r) => s1.close(r));
+    a1.close();
+    s1 = null; a1 = null;
+
+    // 切换到同目录 data.sqlite，应自动迁移 data.json 中的话题与会话
+    a2 = createApp({ dataFile: dbPath, inviteCode: "CDUT-MIG1", rateLimit: false });
+    s2 = http.createServer(a2);
+    await new Promise((r) => s2.listen(0, "127.0.0.1", r));
+    const u2 = `http://127.0.0.1:${s2.address().port}`;
+
+    const thread = await (await fetch(u2 + `/t/${tid}.json`)).json();
+    assert.equal(thread.title, "旧版 JSON 自动迁移测试");
+    const reuse = await fetch(u2 + "/auth/invite/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "CDUT-MIG1" }),
+    });
+    assert.equal(reuse.status, 409);
+  } finally {
+    if (s1) await new Promise((r) => s1.close(r));
+    if (a1) a1.close();
+    if (s2) await new Promise((r) => s2.close(r));
+    if (a2) a2.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

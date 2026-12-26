@@ -13,7 +13,7 @@ Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
 Environment=PORT=4190
 Environment=WEB_ROOT=/opt/cdut-forum/web-flow
-Environment=DATA_FILE=/var/lib/cdut-forum/data.json
+Environment=DATA_FILE=/var/lib/cdut-forum/data.sqlite
 EnvironmentFile=-/etc/cdut-forum.env
 ExecStart=/usr/bin/env node /opt/cdut-forum/server/server.mjs
 Restart=on-failure

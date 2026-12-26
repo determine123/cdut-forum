@@ -20,12 +20,12 @@
 import http from "node:http";
 import { randomUUID, randomInt, randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { readFile, stat, writeFile, rename, mkdir } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { getSmtpConfig, sendSmtpMail } from "./smtp.mjs";
+import { createStore } from "./store.mjs";
 
-export const VERSION = "0.12.0";
+export const VERSION = "0.13.0";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WEB_ROOT = process.env.WEB_ROOT || path.join(__dirname, "..", "build", "web");
@@ -307,8 +307,8 @@ export function resetInvites() {
   latestResetInvites();
 }
 
-function loadStore(dataFile) {
-  const fresh = () => ({
+function createSeedStore() {
+  return {
     categories: structuredClone(SEED_CATEGORIES),
     topics: structuredClone(SEED_TOPICS),
     posts: structuredClone(SEED_POSTS),
@@ -332,44 +332,7 @@ function loadStore(dataFile) {
     nextReportId: 1,
     nextInviteId: 1,
     nextAuditId: 1,
-  });
-
-  if (!dataFile) return fresh();
-  try {
-    const raw = readFileSync(dataFile, "utf8");
-    const parsed = JSON.parse(raw);
-    const base = fresh();
-    return {
-      categories: Array.isArray(parsed.categories) && parsed.categories.length ? parsed.categories : base.categories,
-      topics: Array.isArray(parsed.topics) ? parsed.topics : base.topics,
-      posts: parsed.posts && typeof parsed.posts === "object" ? parsed.posts : base.posts,
-      notifications: Array.isArray(parsed.notifications) ? parsed.notifications : base.notifications,
-      courses: Array.isArray(parsed.courses) && parsed.courses.length ? parsed.courses : base.courses,
-      courseReviews: parsed.courseReviews && typeof parsed.courseReviews === "object" ? parsed.courseReviews : base.courseReviews,
-      heritage: Array.isArray(parsed.heritage) && parsed.heritage.length ? parsed.heritage : base.heritage,
-      heritageStars: parsed.heritageStars && typeof parsed.heritageStars === "object" ? parsed.heritageStars : {},
-      sessions: parsed.sessions && typeof parsed.sessions === "object" ? parsed.sessions : {},
-      likes: parsed.likes && typeof parsed.likes === "object" ? parsed.likes : {},
-      reports: Array.isArray(parsed.reports) ? parsed.reports : [],
-      dynamicInvites: Array.isArray(parsed.dynamicInvites) ? parsed.dynamicInvites : [],
-      auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
-      usedInviteHashes: Array.isArray(parsed.usedInviteHashes) ? parsed.usedInviteHashes : [],
-      nextTopicId: Number(parsed.nextTopicId) || base.nextTopicId,
-      nextPostId: Number(parsed.nextPostId) || base.nextPostId,
-      nextNotifId: Number(parsed.nextNotifId) || base.nextNotifId,
-      nextCourseId: Number(parsed.nextCourseId) || base.nextCourseId,
-      nextReviewId: Number(parsed.nextReviewId) || base.nextReviewId,
-      nextHeritageId: Number(parsed.nextHeritageId) || base.nextHeritageId,
-      nextReportId: Number(parsed.nextReportId) || base.nextReportId,
-      nextInviteId: Number(parsed.nextInviteId) || base.nextInviteId,
-      nextAuditId: Number(parsed.nextAuditId) || base.nextAuditId,
-    };
-  } catch (err) {
-    if (err && err.code !== "ENOENT") {
-      console.error(`[store] 读取 ${dataFile} 失败，使用初始种子数据:`, err.message);
-    }
-    return fresh();
-  }
+  };
 }
 
 export function createApp(options = {}) {
@@ -387,32 +350,20 @@ export function createApp(options = {}) {
   const smtpConfig = options.smtp !== undefined ? options.smtp : getSmtpConfig(process.env);
   const mailSender = options.sendMail || (smtpConfig ? (msg) => sendSmtpMail(smtpConfig, msg) : null);
 
-  const store = loadStore(dataFile);
+  const storage = createStore({ dataFile, createSeed: createSeedStore });
+  const store = storage.data;
   const usedInviteHashes = new Set(store.usedInviteHashes);
   const pendingCodes = new Map();
   const rateBuckets = new Map();
 
-  let saveChain = Promise.resolve();
-  function persist() {
-    if (!dataFile) return Promise.resolve();
+  function persist(keys) {
     store.usedInviteHashes = Array.from(usedInviteHashes);
-    const payload = JSON.stringify(store, null, 2);
-    saveChain = saveChain
-      .then(async () => {
-        await mkdir(path.dirname(dataFile), { recursive: true });
-        const tmp = `${dataFile}.${process.pid}.${Date.now()}.tmp`;
-        await writeFile(tmp, payload, { encoding: "utf8", mode: 0o640 });
-        await rename(tmp, dataFile);
-      })
-      .catch((err) => {
-        console.error("[store] 持久化写入失败:", err);
-      });
-    return saveChain;
+    return storage.persist(keys);
   }
 
   latestResetInvites = () => {
     usedInviteHashes.clear();
-    void persist();
+    void persist(["usedInviteHashes"]);
   };
 
   function checkRate(key, limit, windowMs) {
@@ -567,7 +518,8 @@ export function createApp(options = {}) {
         ok: true,
         service: "cdut-forum-local",
         version: VERSION,
-        persistence: Boolean(dataFile),
+        persistence: storage.engine !== "memory",
+        storageEngine: storage.engine,
         auth: { emailCode: true, smtp: Boolean(mailSender), invite: true, sso: false },
         features: {
           createTopic: true,
@@ -1287,7 +1239,8 @@ export function createApp(options = {}) {
       sendJson(res, 200, {
         ok: true,
         version: VERSION,
-        persistence: Boolean(dataFile),
+        persistence: storage.engine !== "memory",
+        storageEngine: storage.engine,
         smtpConfigured: Boolean(mailSender),
         counts: {
           topics: store.topics.length,
@@ -1417,7 +1370,7 @@ export function createApp(options = {}) {
     },
   });
 
-  return async (req, res) => {
+  const handler = async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     for (const route of routes) {
       if (route.method !== req.method) continue;
@@ -1449,12 +1402,29 @@ export function createApp(options = {}) {
     }
     sendJson(res, 404, { error: "not found" });
   };
+  handler.close = () => storage.close();
+  handler.storageEngine = storage.engine;
+  return handler;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 4190);
   const host = process.env.HOST || "127.0.0.1";
-  http.createServer(createApp()).listen(port, host, () => {
-    console.log(`cdut-forum server v${VERSION} → http://${host}:${port} (web=${WEB_ROOT}, data=${process.env.DATA_FILE || "memory"}, smtp=${Boolean(getSmtpConfig())})`);
+  const app = createApp();
+  const srv = http.createServer(app);
+  const shutdown = () => {
+    srv.close(() => {
+      app.close();
+      process.exit(0);
+    });
+    setTimeout(() => {
+      app.close();
+      process.exit(0);
+    }, 5000).unref();
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+  srv.listen(port, host, () => {
+    console.log(`cdut-forum server v${VERSION} → http://${host}:${port} (web=${WEB_ROOT}, engine=${app.storageEngine}, data=${process.env.DATA_FILE || "memory"}, smtp=${Boolean(getSmtpConfig())})`);
   });
 }

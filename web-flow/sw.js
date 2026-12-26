@@ -1,6 +1,6 @@
 /* 成理校内论坛 · 轻量网页端 Flow Service Worker
  * 策略：只缓存同源静态外壳资源；所有论坛数据接口与写接口强制走网络。 */
-const CACHE = 'cdut-flow-shell-v4';
+const CACHE = 'cdut-flow-shell-v5';
 const SHELL = [
   './',
   './index.html',

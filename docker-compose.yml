@@ -14,7 +14,7 @@ services:
       HOST: "0.0.0.0"
       PORT: "${PORT:-4190}"
       WEB_ROOT: /app/web
-      DATA_FILE: /data/data.json
+      DATA_FILE: /data/data.sqlite
       # 过渡期邀请码（支持逗号分隔多个一次性邀请码）：请在 deploy/.env 中修改为非默认值
       CDUT_INVITE_CODE: "${CDUT_INVITE_CODE:-}"
       # 审核与管理后台令牌（留空则关闭管理接口）

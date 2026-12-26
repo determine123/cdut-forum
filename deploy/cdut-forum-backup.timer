@@ -1,0 +1,11 @@
+[Unit]
+Description=Run CDUT Campus Forum backup daily at 03:15
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=120
+Persistent=true
+Unit=cdut-forum-backup.service
+
+[Install]
+WantedBy=timers.target
