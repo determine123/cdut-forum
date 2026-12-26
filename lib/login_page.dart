@@ -454,8 +454,8 @@ class _LoginPageState extends State<LoginPage> {
           ),
           const SizedBox(height: 20),
 
-          // 方式二：砚湖易办统一身份认证（CAS 2.0/3.0 + Android 深链回调）
-          const _SectionTitle('方式二 · 砚湖易办统一身份认证（CAS）'),
+          // 方式二：学校统一身份认证（砚湖易办 CAS 2.0/3.0 + Android 深链回调）
+          const _SectionTitle('方式二 · 学校统一身份认证（砚湖易办 CAS）'),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -490,6 +490,14 @@ class _LoginPageState extends State<LoginPage> {
                           ),
                         ),
                       ),
+                      if (widget.accessClient != null)
+                        IconButton(
+                          tooltip: '重新检测砚湖易办开通状态',
+                          onPressed: _loadingCasStatus
+                              ? null
+                              : _refreshCasStatus,
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -512,15 +520,13 @@ class _LoginPageState extends State<LoginPage> {
                                 : () => _openCas(context),
                             icon: const Icon(Icons.account_balance_outlined),
                             label: Text(
-                              _exchangingCas ? '正在完成认证登录…' : '使用砚湖易办统一身份认证登录',
+                              _exchangingCas ? '正在完成认证登录…' : '使用学校统一身份认证登录',
                             ),
                           )
                         : OutlinedButton.icon(
-                            onPressed: _loadingCasStatus
-                                ? null
-                                : _refreshCasStatus,
-                            icon: const Icon(Icons.refresh_rounded),
-                            label: const Text('重新检测砚湖易办开通状态'),
+                            onPressed: () => _openCas(context),
+                            icon: const Icon(Icons.account_balance_outlined),
+                            label: const Text('使用学校统一身份认证登录'),
                           ),
                   ),
                   if (_casStatus?.enabled != true) ...[

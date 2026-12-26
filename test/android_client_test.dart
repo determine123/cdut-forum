@@ -169,19 +169,22 @@ void main() {
     final client = AccessClient(
       baseUrl: 'https://forum.example.edu.cn',
       httpClient: MockClient((r) async {
+        const jsonHeaders = {'content-type': 'application/json; charset=utf-8'};
         if (r.url.path == '/auth/cas/status') {
           return http.Response(
             '{"ok":true,"enabled":true,"provider":"砚湖易办 CAS","casBase":"https://cas.paas.cdut.edu.cn/cas","loginPath":"/auth/cas/login","androidLoginPath":"/auth/cas/login?client=android","androidCallbackScheme":"cdutforum://auth/cas"}',
             200,
+            headers: jsonHeaders,
           );
         }
         if (r.url.path == '/auth/cas/exchange') {
           return http.Response(
             '{"ok":true,"token":"tok-cas-1","anonymousName":"砚湖-8888","role":"grad"}',
             200,
+            headers: jsonHeaders,
           );
         }
-        return http.Response('{"error":"not found"}', 404);
+        return http.Response('{"error":"not found"}', 404, headers: jsonHeaders);
       }),
     );
     final status = await client.getCasStatus();
