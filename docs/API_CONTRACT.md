@@ -1,6 +1,6 @@
 # 后端 HTTP API 契约（网页端 / Android 端 / 小程序端共用）
 
-> 适用版本：`server/server.mjs` `v0.10.0`（与 Discourse 读接口同构，零依赖持久化版）。
+> 适用版本：`server/server.mjs` `v0.11.0`（与 Discourse 读接口同构，零依赖持久化版，含多角色身份、课程与教师评价、成理传承）。
 > 公网过渡地址：`http://43.167.191.196:8190`（后续绑定域名后切 `https://<SERVER_NAME>`）。
 
 ## 认证头约定
@@ -43,4 +43,17 @@
 | `POST` | `/topics` | `{ title, category_id, raw, tags? }` | `201 { ok: true, topic, post }`（标题 3–120 字，正文 2–5000 字，最多 5 个标签） |
 | `POST` | `/t/:id/posts` | `{ raw, reply_to_post_number? }` | `201 { ok: true, post, topic }`（正文 1–5000 字，自动生成回复通知） |
 | `POST` | `/posts/:id/like` | `{}` | `200 { ok: true, post_id, liked, like_count }`（幂等切换点赞/取消点赞） |
-| `POST` | `/reports` | `{ target_type: "topic"|"post", target_id, reason }` | `201 { ok: true, id }`（原因 2–300 字，写入持久化举报队列） |
+| `POST` | `/reports` | `{ target_type: "topic"|"post"|"course_review"|"heritage", target_id, reason }` | `201 { ok: true, id }`（原因 2–300 字，写入持久化举报/版权下架队列） |
+
+## 4. 多角色身份、课程与教师评价、成理传承
+
+| 方法 | 路径 | 请求体 / 查询参数 | 响应 |
+| --- | --- | --- | --- |
+| `POST` | `/auth/role` | `{ role: "undergrad"|"grad"|"faculty"|"alumni" }`（需登录） | `200 { ok: true, role, roleLabel }` |
+| `GET` | `/api/v1/courses` | `?q=&college=&level=all|undergrad|grad` | `200 { ok: true, courses: [...] }`（含综合/授课/给分/负荷均分） |
+| `GET` | `/api/v1/courses/:id` | 无 | `200 { ok: true, course, reviews, heritage }` |
+| `POST` | `/api/v1/courses` | `{ name, teacher, college, level, credits?, schedule_hint? }`（需登录） | `201 { ok: true, course }` |
+| `POST` | `/api/v1/courses/:id/reviews` | `{ overall, clarity, grading, workload, semester?, comment }`（1–5 整数，需登录） | `201 { ok: true, review, course }` |
+| `GET` | `/api/v1/heritage` | `?q=&category=notes|review|lab|guide|repo&level=&course_id=` | `200 { ok: true, items: [...] }` |
+| `POST` | `/api/v1/heritage` | `{ title, category, level, college?, course_id?, summary?, content, repo_url?, license? }`（需登录，外链仅限 `https://`） | `201 { ok: true, item }` |
+| `POST` | `/api/v1/heritage/:id/star` | `{}`（需登录） | `200 { ok: true, id, starred, stars }` |

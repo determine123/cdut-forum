@@ -266,3 +266,92 @@ test("限流机制生效：同一邮箱 60 秒内重复请求验证码返回 429
     await new Promise((r) => s.close(r));
   }
 });
+
+test("多角色切换、课程教师评价与成理传承闭环", async () => {
+  await post("/auth/invite/reset", {});
+  const auth = await post("/auth/invite/verify", { code: "CDUT-2026-DEMO", role: "grad" });
+  assert.equal(auth.status, 200);
+  assert.equal(auth.json.role, "grad");
+  const { token } = auth.json;
+
+  // 切换身份为教师
+  const roleRes = await post("/auth/role", { role: "faculty" }, token);
+  assert.equal(roleRes.status, 200);
+  assert.equal(roleRes.json.roleLabel, "教师/教职工");
+
+  // 浏览课程并新增一门课程 + 提交结构化评价
+  const list0 = await (await fetch(base + "/api/v1/courses?level=undergrad")).json();
+  assert.ok(list0.courses.length >= 2);
+
+  const newCourse = await post("/api/v1/courses", {
+    name: "机器学习导论",
+    teacher: "教学组（示例）",
+    college: "计算机与网络安全学院",
+    level: "both",
+    credits: 3.0,
+    schedule_hint: "周四 1-2 节",
+  }, token);
+  assert.equal(newCourse.status, 201);
+  const cid = newCourse.json.course.id;
+
+  const rev = await post(`/api/v1/courses/${cid}/reviews`, {
+    overall: 5,
+    clarity: 5,
+    grading: 4,
+    workload: 4,
+    semester: "2026 秋",
+    comment: "理论推导清晰，实验作业贴合工程实践，建议提前复习线代与概率论。",
+  }, token);
+  assert.equal(rev.status, 201);
+  assert.equal(rev.json.course.review_count, 1);
+  assert.equal(rev.json.course.avg_overall, 5);
+
+  // 成理传承：拦截非 https 危险链接，允许合规投稿与收藏切换
+  const badUrl = await post("/api/v1/heritage", {
+    title: "测试恶意链接拦截",
+    category: "repo",
+    level: "undergrad",
+    content: "这是一段超过十个字的测试内容，用来校验链接安全。",
+    repo_url: "javascript:alert(1)",
+  }, token);
+  assert.equal(badUrl.status, 400);
+
+  const hNew = await post("/api/v1/heritage", {
+    title: "机器学习期末推导与实验代码整理",
+    category: "notes",
+    level: "both",
+    college: "计算机与网络安全学院",
+    course_id: cid,
+    summary: "梯度下降、SVM 对偶问题与交叉验证实验避坑总结。",
+    content: "完整梳理了线性回归、逻辑回归、SVM 与决策树推导要点，附带开源代码仓库索引，采用 CC BY-NC-SA 4.0 协议共享。",
+    repo_url: "https://github.com/determine123/cdut-forum",
+    license: "CC BY-NC-SA 4.0",
+  }, token);
+  assert.equal(hNew.status, 201);
+  const hid = hNew.json.item.id;
+
+  // 课程详情自动关联成理传承
+  const cDetail = await (await fetch(base + `/api/v1/courses/${cid}`)).json();
+  assert.equal(cDetail.reviews.length, 1);
+  assert.ok(cDetail.heritage.some((h) => h.id === hid));
+
+  // 传承收藏切换 & 举报支持 course_review / heritage
+  const st1 = await post(`/api/v1/heritage/${hid}/star`, {}, token);
+  assert.equal(st1.status, 200);
+  assert.equal(st1.json.starred, true);
+  assert.equal(st1.json.stars, 1);
+
+  const repRev = await post("/reports", {
+    target_type: "course_review",
+    target_id: rev.json.review.id,
+    reason: "测试评价举报闭环",
+  }, token);
+  assert.equal(repRev.status, 201);
+
+  const repHer = await post("/reports", {
+    target_type: "heritage",
+    target_id: hid,
+    reason: "测试版权下架申请",
+  }, token);
+  assert.equal(repHer.status, 201);
+});
