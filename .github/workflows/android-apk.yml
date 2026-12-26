@@ -7,6 +7,10 @@ on:
         default: http://43.167.191.196:8190
         required: false
         type: string
+      CHECK_PUBLIC:
+        description: 仅验证论坛公网接口（固定 8190，含非校园邮箱拒绝测试）
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -27,9 +31,15 @@ jobs:
           flutter-version: '3.47.9'
           cache: true
       - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test
+      - name: 公网联调
+        if: inputs.CHECK_PUBLIC
+        run: flutter test --dart-define=BACKEND_URL=http://43.167.191.196:8190 test/public_read_test.dart
+      - if: '!inputs.CHECK_PUBLIC'
+        run: flutter analyze
+      - if: '!inputs.CHECK_PUBLIC'
+        run: flutter test
       - name: 构建测试包
+        if: '!inputs.CHECK_PUBLIC'
         env:
           BACKEND_URL: ${{ inputs.BACKEND_URL }}
         run: |
@@ -37,6 +47,7 @@ jobs:
           cd build/app/outputs/flutter-apk
           sha256sum app-release.apk > app-release.apk.sha256
       - uses: actions/upload-artifact@v4
+        if: '!inputs.CHECK_PUBLIC'
         with:
           name: cdut-forum-android-arm64
           path: |

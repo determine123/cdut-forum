@@ -9,6 +9,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import 'access_client.dart';
@@ -90,6 +91,38 @@ class AppState extends ChangeNotifier {
   }
 
   String audience = 'all';
+  String sort = 'active';
+  final Map<String, Map<int, String>> _saved = {};
+  Map<int, String> get bookmarks => _saved.putIfAbsent(planner.key, () {
+    final raw = prefs?.getString('saved:${planner.key}');
+    if (raw == null) return {};
+    return (jsonDecode(raw) as Map<String, dynamic>).map(
+      (k, v) => MapEntry(int.parse(k), v as String),
+    );
+  });
+  void toggleSaved(int id, String title) {
+    if (bookmarks.containsKey(id)) {
+      bookmarks.remove(id);
+    } else {
+      bookmarks[id] = title;
+    }
+    prefs?.setString(
+      'saved:${planner.key}',
+      jsonEncode(bookmarks.map((k, v) => MapEntry('$k', v))),
+    );
+    notifyListeners();
+  }
+
+  String draftKey(String kind) => 'draft:${planner.key}:$kind';
+  List<String>? draft(String kind) => prefs?.getStringList(draftKey(kind));
+  void saveDraft(String kind, List<String>? value) {
+    if (value == null) {
+      prefs?.remove(draftKey(kind));
+    } else {
+      prefs?.setStringList(draftKey(kind), value);
+    }
+  }
+
   ThemeMode _themeMode = ThemeMode.system;
   AccessSession? _session;
 
@@ -386,15 +419,26 @@ class _FeedPageState extends State<FeedPage> {
     final selected =
         categories.where((c) => c.id == widget.categoryId).firstOrNull ??
         categories.first;
+    final draft = widget.state.draft('topic');
+    if (draft != null && !labels.containsKey(draft[1])) {
+      draft[1] = selected.name;
+    }
     final result = await fields(
       context,
       '发布话题',
+
       ['标题（3–120 字）', '版块', '面向人群', '正文', '标签（逗号分隔）'],
-      initial: [
-        '',
-        selected.name,
-        audiences.keys.firstWhere((k) => audiences[k] == widget.state.audience),
-      ],
+      hint: '自动保存到本机，发布成功后清除草稿。',
+      onDraft: (v) => widget.state.saveDraft('topic', v),
+      initial:
+          draft ??
+          [
+            '',
+            selected.name,
+            audiences.keys.firstWhere(
+              (k) => audiences[k] == widget.state.audience,
+            ),
+          ],
       choices: {1: labels.keys.toList(), 2: audiences.keys.toList()},
       submit: '发布',
       send: (v) async {
@@ -413,6 +457,7 @@ class _FeedPageState extends State<FeedPage> {
       },
     );
     if (result != null && mounted) {
+      widget.state.saveDraft('topic', null);
       message(context, '话题已发布');
       await _load(refresh: true);
     }
@@ -478,7 +523,13 @@ class _FeedPageState extends State<FeedPage> {
         categories = list;
       }
       final result = query.isEmpty
-          ? await backend.topics(categoryId: id)
+          ? backend is DiscourseBackend
+                ? await backend.topics(
+                    categoryId: id,
+                    sort: widget.state.sort,
+                    audience: widget.state.audience,
+                  )
+                : await backend.topics(categoryId: id)
           : await backend.search(query);
       if (!mounted || current != generation) return;
       setState(() {
@@ -500,6 +551,21 @@ class _FeedPageState extends State<FeedPage> {
     final visible = topics
         .where((t) => t.visibleFor(widget.state.audience))
         .toList();
+    const sorts = {
+      'active': '最新回复',
+      'newest': '最新发布',
+      'likes': '最多点赞',
+      'views': '最多浏览',
+    };
+    visible.sort((a, b) {
+      if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
+      return switch (widget.state.sort) {
+        'newest' => b.createdAt.compareTo(a.createdAt),
+        'likes' => b.likeCount.compareTo(a.likeCount),
+        'views' => b.viewCount.compareTo(a.viewCount),
+        _ => b.lastPostedAt.compareTo(a.lastPostedAt),
+      };
+    });
     return Column(
       children: [
         Padding(
@@ -540,7 +606,10 @@ class _FeedPageState extends State<FeedPage> {
                       child: roleChips(
                         {'all': '全部视角', ...roles},
                         widget.state.audience,
-                        (v) => setState(() => widget.state.audience = v),
+                        (v) {
+                          widget.state.audience = v;
+                          _load();
+                        },
                       ),
                     ),
                     if (widget.state.backend case DiscourseBackend backend)
@@ -559,6 +628,39 @@ class _FeedPageState extends State<FeedPage> {
                   onSelected: widget.onCategoryChanged,
                 ),
                 const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '共 ${visible.length} 个话题',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: '话题排序',
+                      initialValue: widget.state.sort,
+                      onSelected: (v) {
+                        widget.state.sort = v;
+                        _load();
+                      },
+                      itemBuilder: (_) => [
+                        for (final e in sorts.entries)
+                          PopupMenuItem(value: e.key, child: Text(e.value)),
+                      ],
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.sort, size: 18),
+                            const SizedBox(width: 5),
+                            Text(sorts[widget.state.sort]!),
+                            const Icon(Icons.arrow_drop_down),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
                 if (loading) const LinearProgressIndicator(),
                 if (error != null) _Retry(error!, () => _load(refresh: true)),
                 if (!loading && error == null && visible.isEmpty)
@@ -827,7 +929,15 @@ class ThreadPage extends StatefulWidget {
 class _ThreadPageState extends State<ThreadPage> {
   final liking = <int>{};
   final counts = <int, int>{};
-  final liked = <int>{};
+  final liked = <int, bool>{};
+  bool onlyAuthor = false, descending = false;
+  String plain(String body) => body
+      .replaceAll(RegExp(r'<br\s*/?>|</p>', caseSensitive: false), '\n')
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&amp;', '&')
+      .trim();
   Future<void> like(DiscourseBackend api, ForumPost post) async {
     if (!liking.add(post.id)) return;
     await attempt(context, () async {
@@ -835,22 +945,25 @@ class _ThreadPageState extends State<ThreadPage> {
       if (mounted) {
         setState(() {
           counts[post.id] = data['like_count'] as int;
-          if (data['liked'] == true) {
-            liked.add(post.id);
-          } else {
-            liked.remove(post.id);
-          }
+          liked[post.id] = data['liked'] == true;
         });
       }
     });
     liking.remove(post.id);
   }
 
-  Future<void> reply(DiscourseBackend api, [int? floor]) async {
+  Future<void> reply(DiscourseBackend api, [ForumPost? target]) async {
+    final floor = target?.postNumber;
+    final draftId = 'reply:${widget.topicId}:${floor ?? 0}';
     final v = await fields(
       context,
       floor == null ? '回复话题' : '回复 #$floor',
       ['正文'],
+      initial: widget.state.draft(draftId) ?? [],
+      onDraft: (v) => widget.state.saveDraft(draftId, v),
+      hint: target == null
+          ? '草稿自动保存在本机'
+          : '回复 ${target.author.anonymousName} · ${excerpt(plain(target.body))}',
       submit: '发送',
       send: (v) async {
         await api.submit('t/${widget.topicId}/posts', {
@@ -860,10 +973,17 @@ class _ThreadPageState extends State<ThreadPage> {
       },
     );
     if (v != null && mounted) {
-      setState(() => _future = api.thread(widget.topicId));
+      widget.state.saveDraft(draftId, null);
+      setState(() {
+        onlyAuthor = false;
+        descending = true;
+        _future = api.thread(widget.topicId);
+      });
     }
   }
 
+  String excerpt(String text) =>
+      text.characters.length > 65 ? '${text.characters.take(65)}…' : text;
   late Future<ForumThread> _future = widget.state.backend.thread(
     widget.topicId,
   );
@@ -871,7 +991,43 @@ class _ThreadPageState extends State<ThreadPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('话题详情')),
+      appBar: AppBar(
+        title: const Text('话题详情'),
+        actions: [
+          FutureBuilder<ForumThread>(
+            future: _future,
+            builder: (context, s) {
+              if (!s.hasData) return const SizedBox.shrink();
+              final topic = s.data!.topic;
+              final saved = widget.state.bookmarks.containsKey(topic.id);
+              return IconButton(
+                tooltip: saved ? '取消收藏' : '收藏话题',
+                icon: Icon(saved ? Icons.bookmark : Icons.bookmark_outline),
+                onPressed: () {
+                  setState(
+                    () => widget.state.toggleSaved(topic.id, topic.title),
+                  );
+                  message(context, saved ? '已取消收藏' : '已加入我的收藏');
+                },
+              );
+            },
+          ),
+          if (widget.state.backend case DiscourseBackend api)
+            IconButton(
+              tooltip: '复制分享链接',
+              icon: const Icon(Icons.ios_share),
+              onPressed: () async {
+                await Clipboard.setData(
+                  ClipboardData(
+                    text:
+                        '${Uri.parse(api.baseUrl).origin}/#/t/${widget.topicId}',
+                  ),
+                );
+                if (context.mounted) message(context, '已复制话题链接');
+              },
+            ),
+        ],
+      ),
       body: FutureBuilder<ForumThread>(
         future: _future,
         builder: (context, snapshot) {
@@ -887,6 +1043,16 @@ class _ThreadPageState extends State<ThreadPage> {
             );
           }
           final thread = snapshot.data!;
+          final op = thread.posts.firstOrNull?.author.anonymousName;
+          final byFloor = {for (final x in thread.posts) x.postNumber: x};
+          final replies = thread.posts
+              .skip(1)
+              .where((x) => !onlyAuthor || x.author.anonymousName == op)
+              .toList();
+          final display = [
+            ...thread.posts.take(1),
+            ...descending ? replies.reversed : replies,
+          ];
           final scheme = Theme.of(context).colorScheme;
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
@@ -929,7 +1095,8 @@ class _ThreadPageState extends State<ThreadPage> {
                 const Text('离线演示 · 仅供阅读'),
               const SizedBox(height: 12),
               if (thread.posts.isEmpty) const Text('暂无楼层'),
-              for (final post in thread.posts) ...[
+              for (final post in display) ...[
+                if (post != display.first) const SizedBox(height: 2),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(14),
@@ -951,7 +1118,7 @@ class _ThreadPageState extends State<ThreadPage> {
                             ),
 
                             Text(
-                              post.author.anonymousName,
+                              '${post.author.anonymousName}${post.author.anonymousName == op ? " · 楼主" : ""}',
                               style: const TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w600,
@@ -979,21 +1146,25 @@ class _ThreadPageState extends State<ThreadPage> {
                           ],
                         ),
                         const SizedBox(height: 8),
+                        if (byFloor[post.replyTo] case final quoted?)
+                          Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '回复 #${quoted.postNumber} · ${quoted.author.anonymousName}\n${excerpt(plain(quoted.body))}',
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
                         SelectionArea(
                           child: Text(
-                            post.body
-                                .replaceAll(
-                                  RegExp(
-                                    r'<br\s*/?>|</p>',
-                                    caseSensitive: false,
-                                  ),
-                                  '\n',
-                                )
-                                .replaceAll(RegExp(r'<[^>]+>'), '')
-                                .replaceAll('&lt;', '<')
-                                .replaceAll('&gt;', '>')
-                                .replaceAll('&amp;', '&')
-                                .trim(),
+                            plain(post.body),
                             style: const TextStyle(fontSize: 15, height: 1.7),
                           ),
                         ),
@@ -1010,13 +1181,13 @@ class _ThreadPageState extends State<ThreadPage> {
                               if (!thread.topic.isLocked)
                                 IconButton(
                                   tooltip: '回复楼层',
-                                  onPressed: () => reply(api, post.postNumber),
+                                  onPressed: () => reply(api, post),
                                   icon: const Icon(Icons.reply),
                                 ),
                               TextButton.icon(
                                 onPressed: () => like(api, post),
                                 icon: Icon(
-                                  liked.contains(post.id)
+                                  (liked[post.id] ?? post.liked)
                                       ? Icons.favorite
                                       : Icons.favorite_border,
                                 ),
@@ -1032,6 +1203,40 @@ class _ThreadPageState extends State<ThreadPage> {
                     ),
                   ),
                 ),
+                if (post == display.first) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        '回复 ${replies.length}',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      FilterChip(
+                        label: const Text('只看楼主'),
+                        selected: onlyAuthor,
+                        onSelected: (v) => setState(() => onlyAuthor = v),
+                      ),
+                      ActionChip(
+                        avatar: Icon(
+                          descending
+                              ? Icons.arrow_downward
+                              : Icons.arrow_upward,
+                          size: 16,
+                        ),
+                        label: Text(descending ? '倒序' : '正序'),
+                        onPressed: () =>
+                            setState(() => descending = !descending),
+                      ),
+                    ],
+                  ),
+                  if (replies.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(onlyAuthor ? '楼主暂未补充回复' : '还没有回复'),
+                    ),
+                ],
                 const SizedBox(height: 10),
               ],
             ],
@@ -1285,6 +1490,51 @@ class ProfilePage extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         if (state.backend case DiscourseBackend source) _Health(source),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.bookmarks_outlined),
+            title: const Text('我的收藏'),
+            trailing: Text('${state.bookmarks.length} 篇'),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('我的收藏')),
+                  body: ListenableBuilder(
+                    listenable: state,
+                    builder: (context, _) => state.bookmarks.isEmpty
+                        ? const Center(child: Text('收藏的话题会显示在这里'))
+                        : ListView(
+                            children: [
+                              for (final e
+                                  in state.bookmarks.entries.toList().reversed)
+                                ListTile(
+                                  title: Text(e.value),
+                                  trailing: IconButton(
+                                    tooltip: '取消收藏',
+                                    icon: const Icon(Icons.bookmark),
+                                    onPressed: () =>
+                                        state.toggleSaved(e.key, e.value),
+                                  ),
+                                  onTap: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => ThreadPage(
+                                        state: state,
+                                        topicId: e.key,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+
         if (state.session case final session?)
           Card(
             child: Padding(

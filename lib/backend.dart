@@ -375,7 +375,7 @@ class DiscourseBackend implements WritableForumBackend {
     http.Client? httpClient,
     this.apiKey,
     this.timeout = const Duration(seconds: 12),
-    this.userAgent = 'cdut-forum-flutter/0.3.0',
+    this.userAgent = 'cdut-forum-flutter/0.3.2',
   }) : _http = httpClient ?? http.Client(),
        _base = Uri.parse(baseUrl.endsWith('/') ? baseUrl : '$baseUrl/');
 
@@ -479,11 +479,18 @@ class DiscourseBackend implements WritableForumBackend {
   }
 
   @override
-  Future<List<ForumTopic>> topics({int? categoryId}) async {
+  Future<List<ForumTopic>> topics({
+    int? categoryId,
+    String sort = 'active',
+    String audience = 'all',
+  }) async {
     final path = categoryId == null
         ? 'latest.json'
         : 'c/$categoryId/l/latest.json';
-    final json = await _getJson(path);
+    final json = await _getJson(path, {
+      if (sort != 'active') 'sort': sort,
+      if (audience != 'all') 'audience': audience,
+    });
     final list = (json['topic_list']?['topics'] as List? ?? const []);
     return list.map((e) => _topicFromJson(e as Map<String, dynamic>)).toList();
   }
@@ -588,6 +595,8 @@ class DiscourseBackend implements WritableForumBackend {
     return ForumPost(
       id: (map['id'] as num?)?.toInt() ?? 0,
       topicId: topicId,
+      liked: map['liked_by_me'] == true,
+      replyTo: (map['reply_to_post_number'] as num?)?.toInt(),
       postNumber: (map['post_number'] as num?)?.toInt() ?? 0,
       author: ForumUser(
         badge: roles[map['author_role']],

@@ -90,11 +90,15 @@ class ForumPost {
     required this.createdAt,
     required this.body,
     this.likeCount = 0,
+    this.liked = false,
+    this.replyTo,
   });
 
   final int id;
   final int topicId;
   final int postNumber;
+  final bool liked;
+  final int? replyTo;
   final ForumUser author;
   final DateTime createdAt;
 

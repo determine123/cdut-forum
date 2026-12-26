@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'planner.dart';
+import 'week_grid.dart';
 import 'backend.dart';
 import 'models.dart';
 
@@ -61,6 +62,7 @@ Future<List<String>?> fields(
   Map<int, List<String>> choices = const {},
   String hint = '',
   String submit = '保存',
+  ValueChanged<List<String>>? onDraft,
   void Function(List<String>)? validate,
   Future<void> Function(List<String>)? send,
 }) async {
@@ -97,11 +99,18 @@ Future<List<String>?> fields(
                               for (final x in choices[i]!)
                                 DropdownMenuItem(value: x, child: Text(x)),
                             ],
-                            onChanged: (v) => values[i] = v!,
+                            onChanged: (v) {
+                              values[i] = v!;
+                              onDraft?.call(values);
+                            },
                           )
                         : TextFormField(
                             initialValue: values[i],
-                            onChanged: (v) => values[i] = v.trim(),
+                            readOnly: busy,
+                            onChanged: (v) {
+                              values[i] = v.trim();
+                              onDraft?.call(values);
+                            },
                             maxLines:
                                 label.startsWith('正文') || label.contains('粘贴')
                                 ? 5
@@ -202,23 +211,59 @@ class _CampusState extends State<CampusPage> {
       ) ??
       false;
 
-  Future<void> lesson({Lesson? old, String name = '', String tip = ''}) async {
+  Future<void> lesson({
+    Lesson? old,
+    String name = '',
+    String tip = '',
+    int day = 1,
+    int slot = 1,
+  }) async {
     final v = await fields(
       context,
       old == null ? '添加课程' : '编辑课程',
-      ['课程名称', '地点（可选）', '星期（1–7）', '开始节', '结束节', '开始周', '结束周', '上课频率'],
+      ['课程名称', '地点（可选）', '星期', '开始节', '结束节', '开始周', '结束周', '上课频率', '教师（可选）'],
       initial: old == null
-          ? [name, '', '1', '1', '2', '1', '16', '每周']
-          : [...old.toJson().take(7).map((x) => '$x'), cycles[old.cycle]],
-      choices: {7: cycles},
+          ? [
+              name,
+              '',
+              weekdays[day - 1],
+              '$slot',
+              '${(slot + 1).clamp(1, 11)}',
+              '1',
+              '${week > 16 ? week : 16}',
+              '每周',
+              '',
+            ]
+          : [
+              old.name,
+              old.room,
+              weekdays[old.day - 1],
+              ...old.toJson().skip(3).take(4).map((x) => '$x'),
+              cycles[old.cycle],
+              old.teacher,
+            ],
+      choices: {
+        2: weekdays,
+        3: List.generate(11, (i) => '${i + 1}'),
+        4: List.generate(11, (i) => '${i + 1}'),
+        7: cycles,
+      },
       hint: tip,
-      validate: Lesson.parse,
+      validate: (v) => Lesson.parse([
+        ...v.take(2),
+        weekdays.indexOf(v[2]) + 1,
+        ...v.skip(3),
+      ]),
     );
     if (v == null || !mounted) return;
-    final l = Lesson.parse(v);
+    final l = Lesson.parse([
+      ...v.take(2),
+      weekdays.indexOf(v[2]) + 1,
+      ...v.skip(3),
+    ]);
     final conflicts = items
         .where((b) => b != old && l.clashes(b))
-        .map((b) => b.name);
+        .map((b) => '${b.name} · ${l.collision(b)}');
     if (conflicts.isNotEmpty &&
         !await confirm('与 ${conflicts.join("、")} 时间冲突，仍要保留吗？')) {
       return;
@@ -229,7 +274,7 @@ class _CampusState extends State<CampusPage> {
       } else {
         items[items.indexOf(old)] = l;
       }
-      week = l.first + (l.occurs(l.first) ? 0 : 1);
+      if (!l.occurs(week)) week = l.first + (l.occurs(l.first) ? 0 : 1);
     });
   }
 
@@ -285,9 +330,7 @@ class _CampusState extends State<CampusPage> {
       context,
       '批量导入',
       ['粘贴数据'],
-      hint: grades
-          ? '每行：课程,学分,成绩\n例如：高等数学,4,88'
-          : '每行：课程,地点,星期,开始节,结束节,开始周,结束周,频率\n例如：地质学,东教101,1,1,2,1,16,单周',
+      hint: grades ? '每行：课程,学分,成绩\n例如：高等数学,4,88' : '每行：课程,教师,地点,星期,开始节,结束节,开始周,结束周（可追加频率）\n例如：地质学,教学组,东教101,1,1,2,1,16',
       submit: '导入',
       validate: (v) {
         parsed.clear();
@@ -298,7 +341,7 @@ class _CampusState extends State<CampusPage> {
               .map((e) => e.trim())
               .toList();
           try {
-            parsed.add(grades ? Grade.parse(cells) : Lesson.parse(cells));
+            parsed.add(grades ? Grade.parse(cells) : Lesson.csv(cells));
           } on FormatException catch (e) {
             throw FormatException('第 ${i + 1} 行：${e.message}');
           }
@@ -359,7 +402,33 @@ class _CampusState extends State<CampusPage> {
         '${conflicts.isEmpty ? "没有时间冲突" : "${conflicts.length} 门课程有冲突"} · ${sim ? "不会提交选课" : "请核对第一周日期"}',
         Icons.calendar_month_outlined,
       ),
+      if (sim)
+        roleChips(
+          {'0': '方案 A', '1': '方案 B', '2': '方案 C'},
+          '${p.plan}',
+          (v) => change(() => p.plan = int.parse(v)),
+        ),
+      if (conflicts.isNotEmpty)
+        Card(
+          color: Theme.of(context).colorScheme.errorContainer,
+          child: ExpansionTile(
+            leading: const Icon(Icons.warning_amber_rounded),
+            title: const Text('查看冲突并调整'),
+            children: [
+              for (final (i, a) in items.indexed)
+                for (final b in items.skip(i + 1))
+                  if (a.clashes(b))
+                    ListTile(
+                      title: Text('${a.name} × ${b.name}'),
+                      subtitle: Text(a.collision(b)),
+                      trailing: const Icon(Icons.edit_outlined),
+                      onTap: () => lesson(old: b),
+                    ),
+            ],
+          ),
+        ),
       ListTile(
+        dense: true,
         contentPadding: EdgeInsets.zero,
         title: Text('第一周周一  ${p.start.toIso8601String().split("T").first}'),
         trailing: const Icon(Icons.edit_calendar),
@@ -453,20 +522,64 @@ class _CampusState extends State<CampusPage> {
           ),
         ],
       ),
-      if (active.isEmpty)
+      Row(
+        children: [
+          Expanded(
+            child: roleChips(
+              {'grid': '网格课表', 'list': '课程列表'},
+              p.grid ? 'grid' : 'list',
+              (v) => change(() => p.grid = v == 'grid'),
+            ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: '课表管理',
+            onSelected: (v) async {
+              if (v == 'demo' && items.isEmpty) {
+                await change(() {
+                  week = 1;
+                  items.addAll([
+                    const Lesson('地质学', '东教101', 1, 1, 2, 1, 16, 0),
+                    const Lesson('高等数学', '西教203', 2, 3, 4, 1, 16, 1),
+                    const Lesson('英语', '东教201', 3, 5, 6, 1, 16, 0),
+                  ]);
+                });
+              } else if (v == 'clear' &&
+                  await confirm('确定清空当前${sim ? "模拟方案" : "个人课表"}？')) {
+                await change(() => items.clear());
+              }
+            },
+            itemBuilder: (_) => [
+              if (items.isEmpty)
+                const PopupMenuItem(value: 'demo', child: Text('载入示例课表'))
+              else
+                const PopupMenuItem(value: 'clear', child: Text('清空当前课表')),
+            ],
+          ),
+        ],
+      ),
+      if (p.grid) ...[
+        const Text('左右滑动查看全周，点空格添加，点课程编辑。'),
+        WeekGrid(
+          mondayDate: p.start.add(Duration(days: (week - 1) * 7)),
+          lessons: active,
+          add: (d, s) => lesson(day: d, slot: s),
+          edit: (l) => lesson(old: l),
+        ),
+      ] else if (active.isEmpty)
         const Padding(
           padding: EdgeInsets.all(18),
           child: Center(child: Text('本周暂无课程')),
         ),
-      for (int day = 1; day <= 7; day++)
-        if (active.any((l) => l.day == day)) ...[
-          Text(
-            '${weekdays[day - 1]}  ${date(p.start.add(Duration(days: (week - 1) * 7 + day - 1)))}${today == week && day == now.weekday ? " · 今天" : ""}',
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          for (final l in active.where((l) => l.day == day))
-            tile(l, conflicts.contains(l)),
-        ],
+      if (!p.grid)
+        for (int day = 1; day <= 7; day++)
+          if (active.any((l) => l.day == day)) ...[
+            Text(
+              '${weekdays[day - 1]}  ${date(p.start.add(Duration(days: (week - 1) * 7 + day - 1)))}${today == week && day == now.weekday ? " · 今天" : ""}',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            for (final l in active.where((l) => l.day == day))
+              tile(l, conflicts.contains(l)),
+          ],
       if (items.isNotEmpty)
         ExpansionTile(
           title: Text('全部课程 · ${items.length}'),
@@ -485,7 +598,7 @@ class _CampusState extends State<CampusPage> {
         ),
       ),
       subtitle: Text(
-        '${weekdays[l.day - 1]} ${l.from}–${l.to} 节 · ${l.time}\n${l.first}–${l.last} 周 · ${cycles[l.cycle]}  ${l.room}',
+        '${weekdays[l.day - 1]} ${l.from}–${l.to} 节 · ${l.time}\n${l.first}–${l.last} 周 · ${cycles[l.cycle]}  ${l.room} ${l.teacher}',
       ),
       trailing: remove(() => items.remove(l)),
     ),
@@ -519,6 +632,45 @@ class _CampusState extends State<CampusPage> {
             child: const Text('模拟成绩'),
           ),
           TextButton(onPressed: () => paste(true), child: const Text('批量导入')),
+          TextButton(
+            onPressed: () async {
+              double needed = 0;
+              final result = await fields(
+                context,
+                '目标绩点反推',
+                ['计划修读学分', '目标总 GPA'],
+                initial: ['20', p.five ? '3.8' : '3.5'],
+                submit: '计算',
+                validate: (v) => needed = targetPoints(
+                  p.grades,
+                  p.five,
+                  double.tryParse(v[0]) ?? 0,
+                  double.tryParse(v[1]) ?? 0,
+                ),
+              );
+              if (result == null || !mounted) return;
+              await showDialog<void>(
+                context: context,
+                builder: (c) => AlertDialog(
+                  title: const Text('目标试算'),
+                  content: Text(
+                    needed > (p.five ? 5 : 4)
+                        ? '需要平均绩点 ${needed.toStringAsFixed(2)}，超过量表上限。请调整目标或修读学分。'
+                        : needed <= 0
+                        ? '按当前学分计划，已有绩点足以达到目标。'
+                        : '接下来 ${result.first} 学分需平均达到 ${((needed * 100).ceil() / 100).toStringAsFixed(2)} 绩点。',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(c),
+                      child: const Text('知道了'),
+                    ),
+                  ],
+                ),
+              );
+            },
+            child: const Text('目标绩点反推'),
+          ),
         ],
       ),
       for (final g in p.grades)

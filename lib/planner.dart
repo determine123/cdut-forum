@@ -35,7 +35,7 @@ DateTime monday(DateTime d) =>
     dateOnly(d).subtract(Duration(days: d.weekday - 1));
 
 class Lesson {
-  final String name, room;
+  final String name, room, teacher;
   final int day, from, to, first, last, cycle;
   const Lesson(
     this.name,
@@ -45,8 +45,9 @@ class Lesson {
     this.to,
     this.first,
     this.last,
-    this.cycle,
-  );
+    this.cycle, [
+    this.teacher = "",
+  ]);
   bool occurs(int w) =>
       w >= first && w <= last && (cycle == 0 || w % 2 == cycle % 2);
   bool clashes(Lesson b) {
@@ -57,10 +58,49 @@ class Lesson {
     return false;
   }
 
+  factory Lesson.csv(List<String> v) {
+    if (v.length == 8 && cycles.contains(v.last)) return Lesson.parse(v);
+    if (v.length < 6 || v.length > 9) throw const FormatException('请检查课表列数');
+    return Lesson.parse([
+      v[0],
+      v[2],
+      v[3],
+      v[4],
+      v[5],
+      if (v.length > 6 && v[6].isNotEmpty) v[6] else 1,
+      if (v.length > 7 && v[7].isNotEmpty) v[7] else 16,
+      v.length > 8 ? v[8] : '每周',
+      v[1],
+    ]);
+  }
+  String collision(Lesson b) {
+    if (!clashes(b)) return '';
+    final weeks = [
+      for (int w = first; w <= last; w++)
+        if (occurs(w) && b.occurs(w)) w,
+    ];
+    final range = weeks.length == 1
+        ? '第 ${weeks.first} 周'
+        : '第 ${weeks.first}–${weeks.last} 周${weeks[1] - weeks[0] == 2 ? "（隔周）" : ""}';
+    return '$range · ${weekdays[day - 1]} ${from > b.from ? from : b.from}–${to < b.to ? to : b.to} 节';
+  }
+
   String get time => '${starts[from - 1]}–${ends[to - 1]}';
-  List<Object> toJson() => [name, room, day, from, to, first, last, cycle];
+  List<Object> toJson() => [
+    name,
+    room,
+    day,
+    from,
+    to,
+    first,
+    last,
+    cycle,
+    teacher,
+  ];
   factory Lesson.parse(List v) {
-    if (v.length != 8) throw const FormatException('请填写课程、地点、星期、起止节、起止周、单双周');
+    if (v.length != 8 && v.length != 9) {
+      throw const FormatException('请填写课程、地点、星期、起止节、起止周、单双周');
+    }
     final n = v.map((e) => e.toString().trim()).toList();
     final nums = n.skip(2).map((s) => int.tryParse(s) ?? -1).toList();
     final l = Lesson(
@@ -72,6 +112,7 @@ class Lesson {
       nums[3],
       nums[4],
       cycles.contains(n[7]) ? cycles.indexOf(n[7]) : nums[5],
+      n.length == 9 ? n[8] : "",
     );
     if (l.name.isEmpty ||
         l.day < 1 ||
@@ -142,12 +183,33 @@ class Grade {
   return (credits: c, mean: c == 0 ? 0.0 : m / c, gpa: c == 0 ? 0.0 : g / c);
 }
 
+double targetPoints(
+  List<Grade> grades,
+  bool five,
+  double upcoming,
+  double target,
+) {
+  if (!upcoming.isFinite ||
+      upcoming <= 0 ||
+      !target.isFinite ||
+      target <= 0 ||
+      target > (five ? 5 : 4)) {
+    throw const FormatException('请输入正学分和量表范围内的目标绩点');
+  }
+  final current = totals(grades, five);
+  return target + (target - current.gpa) * current.credits / upcoming;
+}
+
 class Planner {
   final SharedPreferences? prefs;
   final String key;
   DateTime start = monday(DateTime.now());
-  bool five = true;
-  List<Lesson> courses = [], simulation = [];
+  bool five = true, grid = true;
+  int plan = 0;
+  final alternatives = <List<Lesson>>[[], [], []];
+  List<Lesson> get simulation => alternatives[plan];
+  set simulation(List<Lesson> value) => alternatives[plan] = value;
+  List<Lesson> courses = [];
   List<Grade> grades = [];
   Planner(this.prefs, this.key) {
     final raw = prefs?.getString(key);
@@ -155,11 +217,21 @@ class Planner {
     final data = jsonDecode(raw);
     start = DateTime.parse(data['start']);
     five = data['five'];
+    grid = data['grid'] ?? true;
     courses = (data['courses'] as List).cast<List>().map(Lesson.parse).toList();
     simulation = (data['simulation'] as List)
         .cast<List>()
         .map(Lesson.parse)
         .toList();
+    if (data['plans'] is List) {
+      for (final (i, rows) in (data['plans'] as List).take(3).indexed) {
+        alternatives[i] = (rows as List)
+            .cast<List>()
+            .map(Lesson.parse)
+            .toList();
+      }
+      plan = (data['plan'] as int? ?? 0).clamp(0, 2);
+    }
     grades = (data['grades'] as List).cast<List>().map(Grade.parse).toList();
   }
   int week(DateTime day) =>
@@ -171,7 +243,10 @@ class Planner {
           'start': start.toIso8601String(),
           'five': five,
           'courses': courses,
-          'simulation': simulation,
+          'simulation': alternatives.first,
+          'plans': alternatives,
+          'plan': plan,
+          'grid': grid,
           'grades': grades,
         }),
       ) ??
