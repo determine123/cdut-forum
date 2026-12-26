@@ -88,6 +88,32 @@ class AppState extends ChangeNotifier {
     return _planner!;
   }
 
+  String get historyKey => 'recent:${planner.key}';
+  final _recent = <String, Map<int, String>>{};
+  Map<int, String> get recent => _recent.putIfAbsent(historyKey, () {
+    final data = prefs?.getString(historyKey);
+    if (data == null) return {};
+    return (jsonDecode(data) as Map<String, dynamic>).map(
+      (id, title) => MapEntry(int.parse(id), title as String),
+    );
+  });
+  void visit(int id, String title) {
+    recent.remove(id);
+    recent[id] = title;
+    if (recent.length > 40) recent.remove(recent.keys.first);
+    prefs?.setString(
+      historyKey,
+      jsonEncode(recent.map((k, v) => MapEntry('$k', v))),
+    );
+    notifyListeners();
+  }
+
+  void clearRecent() {
+    recent.clear();
+    prefs?.remove(historyKey);
+    notifyListeners();
+  }
+
   String audience = 'all';
   String sort = 'active';
   final Map<String, Map<int, String>> _saved = {};
@@ -984,16 +1010,70 @@ class _ThreadPageState extends State<ThreadPage> {
 
   String excerpt(String text) =>
       text.characters.length > 65 ? '${text.characters.take(65)}…' : text;
-  late Future<ForumThread> _future = widget.state.backend.thread(
-    widget.topicId,
-  );
+  String query = '';
+  bool searching = false;
+  late double size = widget.state.prefs?.getDouble('readingSize') ?? 15;
+  Future<ForumThread> loadThread() async {
+    final key = widget.state.historyKey;
+    final thread = await widget.state.backend.thread(widget.topicId);
+    if (mounted && key == widget.state.historyKey) {
+      widget.state.visit(thread.topic.id, thread.topic.title);
+    }
+    return thread;
+  }
+
+  late Future<ForumThread> _future = loadThread();
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('话题详情'),
+        bottom: searching
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(60),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
+                  child: TextField(
+                    autofocus: true,
+                    onChanged: (v) =>
+                        setState(() => query = v.trim().toLowerCase()),
+                    decoration: const InputDecoration(
+                      hintText: '搜正文、匿名号或 #楼层',
+                      prefixIcon: Icon(Icons.search),
+                    ),
+                  ),
+                ),
+              )
+            : null,
         actions: [
+          IconButton(
+            tooltip: searching ? '关闭楼内搜索' : '楼内搜索',
+            icon: Icon(searching ? Icons.close : Icons.search),
+            onPressed: () => setState(() {
+              searching = !searching;
+              query = '';
+            }),
+          ),
+          PopupMenuButton<double>(
+            tooltip: '阅读字号',
+            icon: const Icon(Icons.text_fields),
+            initialValue: size,
+            onSelected: (v) {
+              setState(() => size = v);
+              widget.state.prefs?.setDouble('readingSize', v);
+            },
+            itemBuilder: (_) => [
+              for (final s in [14.0, 15.0, 17.0, 20.0])
+                PopupMenuItem(
+                  value: s,
+                  child: Text('正文 ${s.toInt()}', style: TextStyle(fontSize: s)),
+                ),
+            ],
+          ),
           FutureBuilder<ForumThread>(
             future: _future,
             builder: (context, s) {
@@ -1037,9 +1117,7 @@ class _ThreadPageState extends State<ThreadPage> {
           if (snapshot.hasError) {
             return _Retry(
               snapshot.error!,
-              () => setState(
-                () => _future = widget.state.backend.thread(widget.topicId),
-              ),
+              () => setState(() => _future = loadThread()),
             );
           }
           final thread = snapshot.data!;
@@ -1049,10 +1127,19 @@ class _ThreadPageState extends State<ThreadPage> {
               .skip(1)
               .where((x) => !onlyAuthor || x.author.anonymousName == op)
               .toList();
-          final display = [
-            ...thread.posts.take(1),
-            ...descending ? replies.reversed : replies,
-          ];
+          final display =
+              [
+                    ...thread.posts.take(1),
+                    ...descending ? replies.reversed : replies,
+                  ]
+                  .where(
+                    (p) => query.startsWith('#')
+                        ? '#${p.postNumber}' == query
+                        : '${p.author.anonymousName} ${plain(p.body)}'
+                              .toLowerCase()
+                              .contains(query),
+                  )
+                  .toList();
           final scheme = Theme.of(context).colorScheme;
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
@@ -1094,6 +1181,8 @@ class _ThreadPageState extends State<ThreadPage> {
               else
                 const Text('离线演示 · 仅供阅读'),
               const SizedBox(height: 12),
+              if (query.isNotEmpty)
+                Text(display.isEmpty ? '未找到匹配楼层' : '匹配 ${display.length} 层'),
               if (thread.posts.isEmpty) const Text('暂无楼层'),
               for (final post in display) ...[
                 if (post != display.first) const SizedBox(height: 2),
@@ -1165,7 +1254,7 @@ class _ThreadPageState extends State<ThreadPage> {
                         SelectionArea(
                           child: Text(
                             plain(post.body),
-                            style: const TextStyle(fontSize: 15, height: 1.7),
+                            style: TextStyle(fontSize: size, height: 1.7),
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -1490,6 +1579,34 @@ class ProfilePage extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         if (state.backend case DiscourseBackend source) _Health(source),
+        Card(
+          child: ExpansionTile(
+            leading: const Icon(Icons.history),
+            title: const Text('最近浏览'),
+            subtitle: Text('本机保留最近 40 篇 · 已浏览 ${state.recent.length} 篇'),
+            children: [
+              for (final e in state.recent.entries.toList().reversed)
+                ListTile(
+                  title: Text(
+                    e.value,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ThreadPage(state: state, topicId: e.key),
+                    ),
+                  ),
+                ),
+              if (state.recent.isNotEmpty)
+                TextButton(
+                  onPressed: state.clearRecent,
+                  child: const Text('清空浏览记录'),
+                ),
+            ],
+          ),
+        ),
         Card(
           child: ListTile(
             leading: const Icon(Icons.bookmarks_outlined),

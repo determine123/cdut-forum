@@ -1,237 +1,38 @@
-<!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>成理校内论坛 · 成都理工大学校内社区</title>
-  <meta name="description" content="成理校内论坛：成都理工大学校内社区（非官方 · 已获学校授权）。优先提供电脑与手机网页端，紧随推进 Android 手机端，最后推出微信小程序，校园邮箱验证码 + 校友邀请码准入，匿名发帖。">
-  <meta name="theme-color" content="#0E6F6B">
-  <link rel="icon" type="image/png" href="assets/icon-192.png">
-  <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <meta property="og:title" content="成理校内论坛 · 成都理工大学校内社区">
-  <meta property="og:description" content="成都理工大学校内社区：电脑与手机网页端优先上线，Android 手机端紧随其后，微信小程序最后推进。">
-  <meta property="og:type" content="website">
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-  <header class="topbar">
-    <div class="wrap topbar-inner">
-      <a class="brand" href="#top">
-        <img src="assets/icon-192.png" alt="" width="28" height="28" class="brand-mark">
-        <span class="brand-name">成理校内论坛</span>
-      </a>
-      <nav class="nav" aria-label="主导航">
-        <a href="#web">网页端</a>
-        <a href="#download">Android 手机端</a>
-        <a href="#miniprogram">微信小程序</a>
-        <a href="#about">关于</a>
-      </nav>
-      <button class="theme-toggle" id="themeToggle" type="button" aria-label="切换浅色 / 深色">
-        <span class="theme-ico" aria-hidden="true"></span>
-      </button>
-    </div>
-  </header>
-
-  <main id="top">
-    <section class="hero">
-      <div class="wrap hero-inner">
-        <div class="hero-copy">
-          <p class="eyebrow">成都理工大学 · 校内社区 · 非官方</p>
-          <h1>成理校内论坛</h1>
-          <p class="tagline">只给成理人自己的校内社区：优先打磨电脑与手机网页端，随后完善 Android 手机端，最后推进微信小程序端。</p>
-          <div class="cta-row">
-            <a class="btn btn-primary" href="#web">打开网页端</a>
-            <a class="btn btn-ghost" href="#download">下载 Android 端</a>
-          </div>
-          <ul class="hero-tags">
-            <li>电脑 / 手机网页端优先</li>
-            <li>Android arm64</li>
-            <li>GPL-3.0</li>
-            <li>不保存学校密码</li>
-            <li>匿名身份</li>
-          </ul>
-        </div>
-        <div class="hero-art">
-          <img src="assets/mascot-512.png" alt="龙小砚 · 成理论坛自创恐龙吉祥物" width="280" height="280">
-        </div>
-      </div>
-    </section>
-
-    <section id="web" class="section">
-      <div class="wrap">
-        <h2>① 网页端 Flow · 电脑与手机打开就能用</h2>
-        <p class="section-desc">
-          同一套响应式网页端同时覆盖<strong>电脑宽屏三栏</strong>与<strong>手机单列移动版</strong>；
-          手机浏览器支持「添加到主屏幕」像 App 一样全屏使用，与 API 同源托管、无需安装。
-        </p>
-        <div class="card">
-          <div class="card-head">
-            <span class="dot"></span>
-            <h3>在线地址 · v0.15.0</h3>
-          </div>
-          <p class="addr">
-            <a id="webLink" href="http://43.167.191.196:8190/" target="_blank" rel="noopener">http://43.167.191.196:8190/</a>
-          </p>
-          <p class="note">
-            集成多角色发现流（本科 / 研博 / 教研 / 校友）、Markdown 发帖与实时预览、课程与教师评价、成理传承开源资料库、可视化周课表与目标绩点反推工具，全站启用 gzip 压缩。当前为东京公网过渡地址（端口 <code>8190</code>），后续绑定域名后切换 HTTPS。
-          </p>
-          <div class="cta-row">
-            <a class="btn btn-primary" id="openWeb" href="http://43.167.191.196:8190/" target="_blank" rel="noopener">打开网页端</a>
-            <button class="btn btn-ghost" type="button" id="copyAddr">复制地址</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="download" class="section section-alt">
-      <div class="wrap">
-        <h2>② Android 手机端（公网最新版 v0.3.1）</h2>
-        <p class="section-desc">
-          已接入公网社区读写（发帖 / 回帖 / 点赞 / 举报）、多角色身份、评课选课、成理传承、本地课表 / GPA / 模拟排课工具箱，并内置<strong>砚湖易办 CAS 深链回调登录</strong>（<code>cdutforum://auth/cas</code>）。
-        </p>
-        <div class="download-grid">
-          <article class="dl-card">
-            <div class="dl-head">
-              <img src="assets/icon-192.png" alt="" width="44" height="44">
-              <div>
-                <h3>Android · arm64</h3>
-                <p class="meta">APK · v0.3.1 · 公网正式联调版</p>
-              </div>
-            </div>
-            <p class="dl-note">
-              已直连公网后端 <code>http://43.167.191.196:8190</code>；内置砚湖易办 CAS 深链自动回跳与一次性登录码换票（待学校网信处登记正式域名白名单后服务端一键启用，无需重装 App）。
-            </p>
-            <a class="btn btn-primary btn-block" href="https://github.com/determine123/cdut-forum/releases/download/v0.3.1/cdut-forum-v0.3.1-arm64.apk">
-              下载 APK（v0.3.1）
-            </a>
-            <p class="fine">
-              安装前请允许「安装未知来源应用」。Release 页面：<a href="https://github.com/determine123/cdut-forum/releases/tag/v0.3.1" rel="noopener">v0.3.1</a>（含 SHA-256 校验值）
-            </p>
-          </article>
-
-          <article class="dl-card">
-            <div class="dl-head">
-              <img src="assets/icon-192.png" alt="" width="44" height="44">
-              <div>
-                <h3>手机 / 电脑优先推荐：网页端 PWA</h3>
-                <p class="meta">零安装 · 随时更新</p>
-              </div>
-            </div>
-            <p class="dl-note">网页端持续高频迭代，手机与电脑浏览器直接打开即可获取最新功能；手机可添加到主屏幕。</p>
-            <a class="btn btn-ghost btn-block" href="#web">前往网页端</a>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section id="miniprogram" class="section">
-      <div class="wrap">
-        <h2>③ 微信小程序端（最后阶段）</h2>
-        <p class="section-desc">
-          原生微信小程序骨架（<code>miniprogram/</code>）已预留并可在微信开发者工具离线预览，按路线图安排在网页端与 Android 端之后推进上线。
-        </p>
-        <div class="download-grid">
-          <article class="dl-card">
-            <div class="dl-head">
-              <img src="assets/icon-192.png" alt="" width="44" height="44">
-              <div>
-                <h3>微信小程序骨架（预留）</h3>
-                <p class="meta">原生 WXML / WXSS · 零构建依赖</p>
-              </div>
-            </div>
-            <p class="dl-note">
-              已对齐发现流、版块、话题楼层、消息与准入页；绝不在小程序内收集学校统一认证密码。
-            </p>
-            <a class="btn btn-ghost btn-block" href="https://github.com/determine123/cdut-forum/blob/main/miniprogram/README.md" rel="noopener">
-              查看小程序说明
-            </a>
-          </article>
-
-          <article class="dl-card">
-            <div class="dl-head">
-              <img src="assets/icon-192.png" alt="" width="44" height="44">
-              <div>
-                <h3>正式提审前置条件</h3>
-                <p class="meta">域名 · 主体资质 · 内容安全</p>
-              </div>
-            </div>
-            <p class="dl-note">
-              正式版小程序不支持裸 IP/HTTP，上线前须备齐已备案 HTTPS 域名、高校/企业主体类目资质及微信内容安全审核（<code>msgSecCheck</code>）与举报闭环。
-            </p>
-            <a class="btn btn-ghost btn-block" href="https://github.com/determine123/cdut-forum/blob/main/docs/ROADMAP_MULTI_END.md" rel="noopener">
-              查看多端路线图
-            </a>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section id="about" class="section section-alt">
-      <div class="wrap">
-        <h2>关于</h2>
-        <div class="about-grid">
-          <div class="about-card">
-            <h3>谁能用与登录方式</h3>
-            <p>仅限成都理工大学在读本科生、研究生、教职工与校友。网页端、服务端与 Android 端均已接入标准<strong>砚湖易办统一身份认证（CAS 2.0/3.0）</strong>与深链回调协议，待学校网信处完成正式域名回调白名单登记后一键启用；过渡期支持校园邮箱验证码（<code>@stu.cdut.edu.cn</code> / <code>@cdut.edu.cn</code>）与校友邀请码登录。</p>
-          </div>
-          <div class="about-card">
-            <h3>隐私</h3>
-            <p>不收集、不保存砚湖易办 / 统一身份认证密码；学号仅用于服务端身份核验，对外只显示匿名号；不接入任何第三方校园平台账号。</p>
-          </div>
-          <div class="about-card">
-            <h3>开源</h3>
-            <p>以 GPL-3.0 开源，源码在 <a href="https://github.com/determine123/cdut-forum" rel="noopener">determine123/cdut-forum</a>。文档见仓库 <code>docs/</code>。</p>
-          </div>
-          <div class="about-card">
-            <h3>声明</h3>
-            <p>发起人为成理校友并已获学校相关授权；本项目不代表成都理工大学官方立场。吉祥物「龙小砚」为自创恐龙形象。</p>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <footer class="footer">
-    <div class="wrap footer-inner">
-      <div class="footer-brand">
-        <img src="assets/icon-192.png" alt="" width="24" height="24">
-        <span>成理校内论坛 · CDUT Campus Forum</span>
-      </div>
-      <nav class="footer-links">
-        <a href="https://github.com/determine123/cdut-forum" rel="noopener">GitHub</a>
-        <a href="https://github.com/determine123/cdut-forum/releases" rel="noopener">Releases</a>
-        <a href="https://github.com/determine123/cdut-forum/blob/main/deploy/README.md" rel="noopener">部署说明</a>
-        <a href="https://github.com/determine123/cdut-forum/blob/main/docs/ROADMAP_MULTI_END.md" rel="noopener">多端路线图</a>
-        <a href="https://github.com/determine123/cdut-forum/blob/main/LICENSE" rel="noopener">GPL-3.0</a>
-      </nav>
-      <p class="fine">© 2026 成理校内论坛贡献者 · 非官方 · 已获学校授权 · 吉祥物「龙小砚」为自创形象</p>
-    </div>
-  </footer>
-
-  <script>
-    (function () {
-      var root = document.documentElement;
-      var toggle = document.getElementById('themeToggle');
-      var saved = '';
-      try { saved = localStorage.getItem('cdut-site-theme') || ''; } catch (e) {}
-      if (!saved) {
-        saved = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
-      }
-      root.setAttribute('data-theme', saved);
-      toggle.addEventListener('click', function () {
-        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-        root.setAttribute('data-theme', next);
-        try { localStorage.setItem('cdut-site-theme', next); } catch (e) {}
-      });
-      var copyBtn = document.getElementById('copyAddr');
-      copyBtn.addEventListener('click', function () {
-        var url = document.getElementById('webLink').textContent.trim();
-        if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () {
-          copyBtn.textContent = '已复制';
-          setTimeout(function () { copyBtn.textContent = '复制地址'; }, 1500);
-        });
-      });
-    })();
-  </script>
-</body>
-</html>
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>成理校内论坛 · 砚湖边的校园社区</title>
+<meta name="description" content="成都理工大学非官方校园社区。体验匿名话题、个人课表与模拟排课，下载 Android 客户端或打开网页版。">
+<link rel="icon" href="assets/icon-192.png"><link rel="apple-touch-icon" href="assets/icon-192.png">
+<link rel="stylesheet" href="styles.css?v=034"><script src="app.js?v=034" defer></script></head>
+<body id="top"><header><a href="#top"><img alt="" src="assets/icon-192.png" width="36">成理校内论坛</a>
+<nav><a href="#preview">体验</a><a href="#download">下载</a><a href="#about">关于</a><a href="https://github.com/determine123/cdut-forum">GitHub ↗</a></nav><button id="theme" aria-label="切换浅色或深色">◐</button></header>
+<main><section class="hero" id="preview"><div>
+<small>CDUT FORUM　/　ANDROID 0.3.4</small>
+<h1>聊聊校园，<br><em>排好这一周。</em></h1>
+<p>从选课经验到科研组队，与成理同学匿名交流。<br>把心仪的课程放进周课表，提前看看哪里有冲突。</p>
+<div class="actions"><a class="primary" href="#download">下载 Android 版 ↓</a><a href="#web">打开网页版 ↗</a></div>
+<div class="choices" aria-label="切换示例"><button aria-pressed="true">社区</button><button aria-pressed="false">阅读</button><button aria-pressed="false">课表</button></div>
+</div>
+<div class="stage"><div class="phone"><small>砚湖　/　功能示意</small>
+<div class="screen"><h2>发现</h2><b>全部　 本科　 研博　 教研　 校友</b>
+<article>课程与选课 · 12 条回复<h3>野外实习第一天，需要带些什么？</h3>地质锤、记录本，还有哪些容易忘？</article>
+<article>科研组队 · 8 条回复<h3>寻找一起做遥感解译的小伙伴</h3>周三晚，图书馆见。</article>
+<article>校园日常 · 6 条回复<h3>砚湖边的银杏黄了</h3></article></div>
+<div class="screen" hidden><h2>话题详情</h2><b>楼内搜索　 #12</b><article>匹配 1 层<h3>#12　砚湖-2086</h3>除了记录本，记得带防水袋。实习路线以老师的通知为准。</article><label>正文字号 <input aria-label="预览字号" type="range" min="14" max="20" value="16"></label></div>
+<div class="screen" hidden><h2>第 8 周</h2><b>个人课表　 /　 模拟方案 A</b><article>周一　08:10 — 09:50<h3>普通地质学</h3>教学楼 201</article><article>周二　10:15 — 11:55<h3>高等数学</h3>教学楼 306</article><article>长按课程移动，自动检查冲突。</article></div>
+</div><img src="assets/mascot-512.png" alt="龙小砚"></div></section>
+<section id="download"><small>01　/　开始使用</small><h2>选一个入口</h2>
+<div class="cards"><div><h3>Android · v0.3.4</h3><p>Android 7.0 及以上 · arm64 · 正式签名</p>
+<a class="primary" href="https://github.com/determine123/cdut-forum/releases/download/v0.3.4/cdut-forum-v0.3.4-arm64.apk">下载 APK ↓</a>　<a href="https://github.com/determine123/cdut-forum/releases/tag/v0.3.4">更新记录</a>
+<p>v0.3.3 可使用同签名新版升级。v0.3.2 及更早版本请先备份课表、成绩和草稿，再卸载旧版。</p>
+<a href="https://github.com/determine123/cdut-forum/releases/download/v0.3.4/cdut-forum-v0.3.4-arm64.apk.sha256">下载 SHA-256 校验文件</a></div>
+<div id="web"><h3>网页版 Flow</h3><p>手机和电脑可直接浏览，登录后参与讨论。</p>
+<a class="primary" href="http://43.167.191.196:8190/">进入论坛 ↗</a>　<button id="copy">复制地址</button>
+<p>当前使用明文 HTTP，传输内容可能被读取或修改。请勿提交敏感信息。官网预览均为示例数据。</p></div></div></section>
+<section id="about"><small>02　/　关于</small><h2>使用前想知道的事</h2>
+<details open><summary>新版阅读功能在哪里？</summary><p>打开话题，点放大镜搜索正文、匿名号或 #楼层。点字号按钮调整大小。在「我的」中可以重访或清空最近浏览的 40 篇话题。</p></details>
+<details><summary>校园工具会上传个人数据吗？</summary><p>安卓课表、模拟方案和绩点计算保存在本机。模拟排课不会向学校提交选课。卸载前请自行备份。</p></details>
+<details><summary>如何登录？</summary><p>按论坛提示使用校园邮箱或邀请码。统一认证开放后仅在校方页面输入密码，论坛不收集学校密码。</p></details>
+<details id="miniprogram"><summary>微信小程序与开源计划</summary><p>小程序尚未发布。查看 <a href="https://github.com/determine123/cdut-forum/blob/main/miniprogram/README.md">小程序进度</a> 或 <a href="https://github.com/determine123/cdut-forum/blob/main/docs/ROADMAP_MULTI_END.md">多端路线图</a>。</p></details></section></main>
+<footer>成理校内论坛 · 非官方校园社区　<a href="https://github.com/determine123/cdut-forum/blob/main/LICENSE">GPL-3.0</a>　<a href="#top">回到顶部 ↑</a></footer></body></html>
