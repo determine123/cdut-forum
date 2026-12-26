@@ -28,6 +28,7 @@ const COLLECTION_KEYS = [
   "reports",
   "dynamicInvites",
   "auditLogs",
+  "casMappings",
   "usedInviteHashes",
 ];
 
@@ -59,6 +60,7 @@ function mergeWithSeed(seed, parsed) {
     reports: Array.isArray(parsed.reports) ? parsed.reports : [],
     dynamicInvites: Array.isArray(parsed.dynamicInvites) ? parsed.dynamicInvites : [],
     auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+    casMappings: parsed.casMappings && typeof parsed.casMappings === "object" ? parsed.casMappings : {},
     usedInviteHashes: Array.isArray(parsed.usedInviteHashes) ? parsed.usedInviteHashes : [],
     nextTopicId: Number(parsed.nextTopicId) || seed.nextTopicId,
     nextPostId: Number(parsed.nextPostId) || seed.nextPostId,

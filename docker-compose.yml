@@ -26,6 +26,13 @@ services:
       SMTP_USER: "${SMTP_USER:-}"
       SMTP_PASS: "${SMTP_PASS:-}"
       SMTP_FROM: "${SMTP_FROM:-}"
+      # 成都理工大学统一身份认证（砚湖易办 CAS，需向网信处登记 CAS_CALLBACK_URL 白名单后开启）
+      CAS_ENABLED: "${CAS_ENABLED:-false}"
+      CAS_BASE_URL: "${CAS_BASE_URL:-https://cas.paas.cdut.edu.cn/cas}"
+      CAS_VALIDATE_PATH: "${CAS_VALIDATE_PATH:-/serviceValidate}"
+      CAS_CALLBACK_URL: "${CAS_CALLBACK_URL:-}"
+      CAS_FRONTEND_URL: "${CAS_FRONTEND_URL:-}"
+      CAS_ACCOUNT_SALT: "${CAS_ACCOUNT_SALT:-}"
     ports:
       # 反代模式（推荐，配合 Caddy/Nginx）：保持 BIND_HOST=127.0.0.1
       # 无域名纯 IP:端口直连模式：在 deploy/.env 中设置 BIND_HOST=0.0.0.0

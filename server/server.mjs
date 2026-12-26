@@ -24,8 +24,17 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { getSmtpConfig, sendSmtpMail } from "./smtp.mjs";
 import { createStore } from "./store.mjs";
+import {
+  DEFAULT_CAS_BASE,
+  getCasConfig,
+  buildCasLoginUrl,
+  buildCasLogoutUrl,
+  hashCasAccount,
+  mapCasRole,
+  validateCasTicket,
+} from "./cas.mjs";
 
-export const VERSION = "0.13.0";
+export const VERSION = "0.14.0";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WEB_ROOT = process.env.WEB_ROOT || path.join(__dirname, "..", "build", "web");
@@ -322,6 +331,7 @@ function createSeedStore() {
     reports: [],
     dynamicInvites: [], // { id, hash, hint, note, used, created_at, used_at }
     auditLogs: [], // { id, action, target_type, target_id, note, created_at }
+    casMappings: {}, // hmac(salt, account) -> { anonymousName, role, updated_at }
     usedInviteHashes: [],
     nextTopicId: 107,
     nextPostId: 260,
@@ -349,11 +359,15 @@ export function createApp(options = {}) {
   const adminToken = String(options.adminToken !== undefined ? options.adminToken : (process.env.ADMIN_TOKEN || "")).trim();
   const smtpConfig = options.smtp !== undefined ? options.smtp : getSmtpConfig(process.env);
   const mailSender = options.sendMail || (smtpConfig ? (msg) => sendSmtpMail(smtpConfig, msg) : null);
+  const casConfig = options.cas !== undefined ? options.cas : getCasConfig(process.env);
+  const casFetch = options.casFetch || fetch;
 
   const storage = createStore({ dataFile, createSeed: createSeedStore });
   const store = storage.data;
   const usedInviteHashes = new Set(store.usedInviteHashes);
   const pendingCodes = new Map();
+  const pendingCasCodes = new Map(); // one-time code -> { anonymousName, role, expiresAt }
+  const usedCasTickets = new Map(); // ticket -> expiresAt (防重放)
   const rateBuckets = new Map();
 
   function persist(keys) {
@@ -520,7 +534,13 @@ export function createApp(options = {}) {
         version: VERSION,
         persistence: storage.engine !== "memory",
         storageEngine: storage.engine,
-        auth: { emailCode: true, smtp: Boolean(mailSender), invite: true, sso: false },
+        auth: {
+          emailCode: true,
+          smtp: Boolean(mailSender),
+          invite: true,
+          sso: Boolean(casConfig),
+          casBase: casConfig ? casConfig.baseUrl : DEFAULT_CAS_BASE,
+        },
         features: {
           createTopic: true,
           reply: true,
@@ -649,7 +669,167 @@ export function createApp(options = {}) {
         anonymousName: session.anonymousName,
         role: session.role,
         roleLabel: session.roleLabel,
+        authMethod: store.sessions[session.token]?.authMethod || "transition",
       });
+    },
+  });
+
+  // ── 成都理工大学统一身份认证（砚湖易办 CAS 2.0/3.0）──────
+
+  routes.push({
+    method: "GET",
+    pattern: /^\/auth\/cas\/status$/,
+    handler: (_req, res) => {
+      sendJson(res, 200, {
+        ok: true,
+        enabled: Boolean(casConfig),
+        provider: "成都理工大学统一身份认证（砚湖易办 CAS）",
+        casBase: casConfig ? casConfig.baseUrl : DEFAULT_CAS_BASE,
+        callbackConfigured: Boolean(casConfig?.callbackUrl),
+        loginPath: "/auth/cas/login",
+      });
+    },
+  });
+
+  routes.push({
+    method: "GET",
+    pattern: /^\/auth\/cas\/login$/,
+    handler: (_req, res) => {
+      if (!casConfig) {
+        return sendJson(res, 503, {
+          error: "砚湖易办统一身份认证（CAS）尚未完成网信处回调白名单登记与启用，当前请使用校园邮箱或邀请码登录",
+        });
+      }
+      res.writeHead(302, {
+        Location: buildCasLoginUrl(casConfig),
+        "Cache-Control": "no-store",
+      });
+      res.end();
+    },
+  });
+
+  routes.push({
+    method: "GET",
+    pattern: /^\/auth\/cas\/callback$/,
+    handler: async (req, res) => {
+      if (!casConfig) {
+        return sendJson(res, 503, { error: "CAS 未启用" });
+      }
+      const redirectWith = (query) => {
+        res.writeHead(302, {
+          Location: `${casConfig.frontendUrl}/#/auth/cas?${query}`,
+          "Cache-Control": "no-store",
+        });
+        res.end();
+      };
+
+      if (!checkRate(`cas_cb:${getClientIp(req)}`, 20, 60_000)) {
+        return redirectWith(`error=${encodeURIComponent("登录请求过于频繁，请稍后再试")}`);
+      }
+
+      const url = new URL(req.url, "http://localhost");
+      const ticket = (url.searchParams.get("ticket") || "").trim();
+      if (!ticket) {
+        return redirectWith(`error=${encodeURIComponent("未收到学校认证票据，请重新点击砚湖易办登录")}`);
+      }
+
+      // 清理过期 ticket 防重放表
+      const now = Date.now();
+      for (const [k, exp] of usedCasTickets) {
+        if (exp <= now) usedCasTickets.delete(k);
+      }
+      if (usedCasTickets.has(ticket)) {
+        return redirectWith(`error=${encodeURIComponent("认证票据已被使用，请重新登录")}`);
+      }
+      usedCasTickets.set(ticket, now + 10 * 60_000);
+
+      let identity;
+      try {
+        identity = await validateCasTicket(casConfig, ticket, casFetch);
+      } catch (err) {
+        console.error("[cas] 票据校验失败:", err.message);
+        return redirectWith(`error=${encodeURIComponent("学校统一身份认证校验未通过，请重试")}`);
+      }
+
+      // 单向加盐哈希映射：同一学号/工号始终映射同一匿名号，不落盘明文学号
+      const accountHash = hashCasAccount(casConfig.salt, identity.account);
+      const inferredRole = mapCasRole(identity);
+      let mapping = store.casMappings[accountHash];
+      if (!mapping) {
+        mapping = {
+          anonymousName: makeAnonName(),
+          role: inferredRole,
+          updated_at: new Date().toISOString(),
+        };
+        store.casMappings[accountHash] = mapping;
+        await persist(["casMappings"]);
+      }
+
+      // 签发 60 秒一次性换票码（避免把长期 token 暴露在浏览器 URL 历史中）
+      for (const [k, v] of pendingCasCodes) {
+        if (v.expiresAt <= now) pendingCasCodes.delete(k);
+      }
+      const oneTimeCode = randomUUID();
+      pendingCasCodes.set(oneTimeCode, {
+        anonymousName: mapping.anonymousName,
+        role: VALID_ROLES.has(mapping.role) ? mapping.role : inferredRole,
+        expiresAt: now + 60_000,
+      });
+
+      return redirectWith(`code=${encodeURIComponent(oneTimeCode)}`);
+    },
+  });
+
+  routes.push({
+    method: "POST",
+    pattern: /^\/auth\/cas\/exchange$/,
+    handler: async (req, res) => {
+      if (!checkRate(`auth_verify:${getClientIp(req)}`, 20, 60_000)) {
+        return sendJson(res, 429, { error: "请求过于频繁，请稍后再试" });
+      }
+      const body = await readBody(req);
+      const code = String(body.code || "").trim();
+      const entry = code ? pendingCasCodes.get(code) : null;
+      if (!entry) {
+        return sendJson(res, 401, { error: "认证授权码无效或已被使用，请重新登录" });
+      }
+      pendingCasCodes.delete(code);
+      if (Date.now() > entry.expiresAt) {
+        return sendJson(res, 401, { error: "认证授权码已过期，请重新通过砚湖易办登录" });
+      }
+
+      const token = randomUUID();
+      const role = VALID_ROLES.has(entry.role) ? entry.role : "undergrad";
+      store.sessions[token] = {
+        anonymousName: entry.anonymousName,
+        role,
+        authMethod: "cas",
+        createdAt: new Date().toISOString(),
+      };
+      await persist(["sessions"]);
+      sendJson(res, 200, {
+        ok: true,
+        token,
+        anonymousName: entry.anonymousName,
+        role,
+        roleLabel: ROLE_LABELS[role],
+        authMethod: "cas",
+      });
+    },
+  });
+
+  routes.push({
+    method: "GET",
+    pattern: /^\/auth\/cas\/logout$/,
+    handler: (_req, res) => {
+      if (!casConfig) {
+        return sendJson(res, 503, { error: "CAS 未启用" });
+      }
+      res.writeHead(302, {
+        Location: buildCasLogoutUrl(casConfig),
+        "Cache-Control": "no-store",
+      });
+      res.end();
     },
   });
 

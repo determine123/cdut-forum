@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createApp, VERSION } from "../server.mjs";
+import { parseCasResponse, mapCasRole } from "../cas.mjs";
 
 let server;
 let base;
@@ -641,6 +642,145 @@ test("从旧版 data.json 自动无缝迁移至 data.sqlite", async () => {
     if (a1) a1.close();
     if (s2) await new Promise((r) => s2.close(r));
     if (a2) a2.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CAS 响应解析器同时兼容 JSON 与 CAS 2.0/3.0 XML 及角色映射", () => {
+  const jsonBody = JSON.stringify({
+    serviceResponse: {
+      authenticationSuccess: {
+        user: "202301001",
+        attributes: { userType: ["硕士研究生"], dept: ["计算机学院"] },
+      },
+    },
+  });
+  const id1 = parseCasResponse(jsonBody);
+  assert.equal(id1.account, "202301001");
+  assert.equal(mapCasRole(id1), "grad");
+
+  const xmlBody = `<?xml version="1.0" encoding="UTF-8"?>
+<cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
+  <cas:authenticationSuccess>
+    <cas:user>T20190088</cas:user>
+    <cas:attributes>
+      <cas:userType>教职工</cas:userType>
+      <cas:dept>地科院</cas:dept>
+    </cas:attributes>
+  </cas:authenticationSuccess>
+</cas:serviceResponse>`;
+  const id2 = parseCasResponse(xmlBody);
+  assert.equal(id2.account, "T20190088");
+  assert.equal(mapCasRole(id2), "faculty");
+
+  assert.throws(() => parseCasResponse(`<cas:serviceResponse><cas:authenticationFailure code="INVALID_TICKET">bad</cas:authenticationFailure></cas:serviceResponse>`), /INVALID_TICKET/);
+});
+
+test("砚湖易办 CAS 端到端登录闭环：重定向、防重放、一次性换票、同号固定匿名且不落明文学号", async () => {
+  // 默认未启用 CAS 时返回 503
+  const disabledStatus = await (await fetch(base + "/auth/cas/status")).json();
+  assert.equal(disabledStatus.enabled, false);
+  const disabledLogin = await fetch(base + "/auth/cas/login", { redirect: "manual" });
+  assert.equal(disabledLogin.status, 503);
+
+  // 启动本地 Mock CAS 服务器（模拟 cas.paas.cdut.edu.cn/cas，返回 XML 验证双格式兼容）
+  const validTickets = new Map([
+    ["ST-MOCK-1", { user: "2024999901", type: "本科生" }],
+    ["ST-MOCK-2", { user: "2024999901", type: "本科生" }],
+  ]);
+  const mockCas = http.createServer((req, res) => {
+    const u = new URL(req.url, "http://127.0.0.1");
+    if (u.pathname === "/cas/serviceValidate") {
+      const tk = u.searchParams.get("ticket");
+      const rec = validTickets.get(tk);
+      if (!rec) {
+        res.writeHead(200, { "Content-Type": "application/xml" });
+        return res.end(`<cas:serviceResponse><cas:authenticationFailure code="INVALID_TICKET"/></cas:serviceResponse>`);
+      }
+      validTickets.delete(tk);
+      res.writeHead(200, { "Content-Type": "application/xml; charset=utf-8" });
+      return res.end(`<cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas"><cas:authenticationSuccess><cas:user>${rec.user}</cas:user><cas:attributes><cas:userType>${rec.type}</cas:userType></cas:attributes></cas:authenticationSuccess></cas:serviceResponse>`);
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((r) => mockCas.listen(0, "127.0.0.1", r));
+  const casBase = `http://127.0.0.1:${mockCas.address().port}/cas`;
+
+  const dir = await mkdtemp(path.join(tmpdir(), "cdut-cas-"));
+  const dbPath = path.join(dir, "data.sqlite");
+  let app; let srv;
+  try {
+    app = createApp({
+      dataFile: dbPath,
+      rateLimit: false,
+      cas: {
+        enabled: true,
+        baseUrl: casBase,
+        validatePath: "/serviceValidate",
+        callbackUrl: "http://127.0.0.1/auth/cas/callback",
+        frontendUrl: "http://127.0.0.1",
+        salt: "unit-test-salt-xyz",
+      },
+    });
+    srv = http.createServer(app);
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    const u = `http://127.0.0.1:${srv.address().port}`;
+
+    // 1. /auth/cas/login 302 到 CAS 官方登录页
+    const loginResp = await fetch(u + "/auth/cas/login", { redirect: "manual" });
+    assert.equal(loginResp.status, 302);
+    assert.ok(loginResp.headers.get("location").startsWith(`${casBase}/login?service=`));
+
+    // 2. 模拟 CAS 携带 ST-MOCK-1 回调，应 302 到前端并带一次性 code
+    const cb1 = await fetch(u + "/auth/cas/callback?ticket=ST-MOCK-1", { redirect: "manual" });
+    assert.equal(cb1.status, 302);
+    const loc1 = cb1.headers.get("location");
+    const code1 = new URL(loc1.replace("/#/", "/")).searchParams.get("code");
+    assert.ok(code1);
+
+    // 3. 同一 ticket 重放应被拒绝（跳回带 error）
+    const replay = await fetch(u + "/auth/cas/callback?ticket=ST-MOCK-1", { redirect: "manual" });
+    assert.equal(replay.status, 302);
+    assert.ok(replay.headers.get("location").includes("error="));
+
+    // 4. 用 code1 换取正式会话，二次换同一 code1 应返回 401
+    const ex1 = await (await fetch(u + "/auth/cas/exchange", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: code1 }),
+    })).json();
+    assert.equal(ex1.ok, true);
+    assert.equal(ex1.authMethod, "cas");
+    assert.equal(ex1.role, "undergrad");
+    assert.ok(ex1.token && ex1.anonymousName);
+
+    const exReuse = await fetch(u + "/auth/cas/exchange", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: code1 }),
+    });
+    assert.equal(exReuse.status, 401);
+
+    // 5. 同一学号再次通过 ST-MOCK-2 登录，必须保持同一个匿名号
+    const cb2 = await fetch(u + "/auth/cas/callback?ticket=ST-MOCK-2", { redirect: "manual" });
+    const code2 = new URL(cb2.headers.get("location").replace("/#/", "/")).searchParams.get("code");
+    const ex2 = await (await fetch(u + "/auth/cas/exchange", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: code2 }),
+    })).json();
+    assert.equal(ex2.anonymousName, ex1.anonymousName);
+
+    // 6. 核对持久化 SQLite 文件不含明文学号 2024999901
+    await new Promise((r) => srv.close(r));
+    app.close();
+    srv = null; app = null;
+    const diskBytes = await readFile(dbPath);
+    assert.equal(diskBytes.includes(Buffer.from("2024999901")), false);
+  } finally {
+    if (srv) await new Promise((r) => srv.close(r));
+    if (app) app.close();
+    await new Promise((r) => mockCas.close(r));
     await rm(dir, { recursive: true, force: true });
   }
 });

@@ -995,6 +995,11 @@ function openReportModal(targetType, targetId, label) {
 
 function openLoginModal(onSuccess) {
   const roleSelect = h('select', {}, ...ROLE_OPTIONS.map((r) => h('option', { value: r.id }, r.label)));
+  const casStatusText = h('p', { style: 'margin:0 0 10px;font-size:12.5px;line-height:1.55;color:var(--text-muted);' },
+    '正在检查砚湖易办统一身份认证状态…');
+  const casBtn = h('button', { type: 'button', class: 'btn btn-primary btn-block', disabled: true },
+    '使用砚湖易办（学校统一身份认证）登录');
+
   const emailInput = h('input', { type: 'email', placeholder: '学号@stu.cdut.edu.cn 或 工号@cdut.edu.cn', autocomplete: 'email' });
   const codeInput = h('input', { type: 'text', inputmode: 'numeric', placeholder: '6 位验证码', autocomplete: 'one-time-code' });
   const emailMsg = h('p', { class: 'form-msg' });
@@ -1078,19 +1083,68 @@ function openLoginModal(onSuccess) {
 
   openModal('加入成理校内论坛', [
     h('div', { class: 'notice' }, '仅限成理本科生、研究生、校友与教职工。本页面绝不收集砚湖易办或统一身份认证密码；对外只显示匿名号。'),
-    h('div', { class: 'field' }, h('label', {}, '你的校园身份（可随时在「我的」修改）'), roleSelect),
-    h('div', { class: 'section-label' }, '方式一 · 校园邮箱验证码'),
+    h('div', { class: 'section-label' }, '方式一 · 砚湖易办 / 学校统一身份认证（官方 CAS）'),
+    casStatusText,
+    casBtn,
+    h('div', { class: 'field', style: 'margin-top:14px;' }, h('label', {}, '你的校园身份（校园邮箱 / 邀请码登录时可选，CAS 登录自动识别）'), roleSelect),
+    h('div', { class: 'section-label' }, '方式二 · 校园邮箱验证码'),
     h('div', { class: 'field' }, h('label', {}, '校园邮箱'), emailInput),
     h('div', { class: 'field' }, h('label', {}, '验证码'), h('div', { class: 'inline-row' }, codeInput, sendBtn)),
     emailMsg,
     emailSubmitBtn,
-    h('div', { class: 'section-label' }, '方式二 · 校友 / 内测邀请码'),
+    h('div', { class: 'section-label' }, '方式三 · 校友 / 内测邀请码'),
     h('div', { class: 'inline-row' }, inviteInput, inviteBtn),
     inviteMsg,
-    h('div', { class: 'section-label' }, '方式三 · 学校统一身份认证（CAS · 二期）'),
-    h('p', { style: 'margin:0;font-size:12.5px;line-height:1.55;color:var(--text-muted);' },
-      '待网信处完成接入登记后，将直接跳转官方认证页（cas.paas.cdut.edu.cn），不在本站输入密码。'),
   ]);
+
+  if (state.demoMode) {
+    casStatusText.textContent = '离线演示模式无法跳转学校统一身份认证（cas.paas.cdut.edu.cn）。';
+  } else {
+    apiGet('/auth/cas/status').then((st) => {
+      if (st && st.enabled) {
+        casStatusText.textContent = '将跳转成都理工大学官方认证页（cas.paas.cdut.edu.cn）完成登录，密码仅在学校官网输入，本站绝不接触密码。';
+        casBtn.disabled = false;
+        casBtn.addEventListener('click', () => {
+          window.location.href = `${API_BASE}${st.loginPath || '/auth/cas/login'}`;
+        });
+      } else {
+        casStatusText.textContent = '服务端标准 CAS 2.0/3.0 回调协议已就绪，待向学校网络与信息化处完成回调白名单登记并在服务器启用 CAS_ENABLED=true 后即刻可用；当前请先使用下方校园邮箱或邀请码登录。';
+        casBtn.textContent = '砚湖易办认证（待网信处白名单登记启用）';
+      }
+    }).catch(() => {
+      casStatusText.textContent = '暂无法读取统一身份认证状态，请使用校园邮箱或邀请码登录。';
+    });
+  }
+}
+
+async function handleCasCallback(hash) {
+  const qIdx = hash.indexOf('?');
+  const params = new URLSearchParams(qIdx >= 0 ? hash.slice(qIdx + 1) : '');
+  const err = params.get('error');
+  const code = params.get('code');
+  if (err) {
+    window.location.hash = '#/feed';
+    showToast(`砚湖易办登录未完成：${err}`);
+    return;
+  }
+  if (!code) {
+    window.location.hash = '#/feed';
+    return;
+  }
+  els.view.replaceChildren(h('div', { class: 'card state-box' }, '正在完成砚湖易办身份核验…'));
+  try {
+    const data = await apiPost('/auth/cas/exchange', { code });
+    saveSession({
+      token: data.token,
+      anonymousName: data.anonymousName,
+      role: data.role,
+      roleLabel: data.roleLabel,
+    });
+    showToast(`已通过砚湖易办认证：${data.anonymousName} · ${data.roleLabel}`);
+  } catch (e) {
+    showToast(`砚湖易办登录失败：${e.message}`);
+  }
+  window.location.hash = '#/feed';
 }
 
 function toggleTheme() {
@@ -1118,6 +1172,12 @@ function makeModuleCtx() {
 
 function parseRoute() {
   const hash = window.location.hash || '#/feed';
+  if (hash.startsWith('#/auth/cas')) {
+    state.tab = 'cas_callback';
+    state.topicId = null;
+    state.courseId = null;
+    return;
+  }
   const topicMatch = /^#\/t\/(\d+)/.exec(hash);
   if (topicMatch) {
     state.topicId = Number(topicMatch[1]);
@@ -1144,6 +1204,7 @@ function parseRoute() {
 }
 
 async function renderCurrent() {
+  if (state.tab === 'cas_callback') return handleCasCallback(window.location.hash || '');
   syncChrome();
   if (state.topicId !== null) return renderTopic(state.topicId);
   if (state.courseId !== null) return renderCourseDetail(makeModuleCtx(), state.courseId);

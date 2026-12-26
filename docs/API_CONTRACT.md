@@ -1,6 +1,6 @@
 # 后端 HTTP API 契约（网页端 / Android 端 / 小程序端共用）
 
-> 适用版本：`server/server.mjs` `v0.12.0`（与 Discourse 读接口同构，零依赖持久化版，含多角色身份、课程与教师评价、成理传承、原生 SMTP 发信与审核管理后台）。
+> 适用版本：`server/server.mjs` `v0.14.0`（与 Discourse 读接口同构，SQLite WAL 零依赖持久化版，含砚湖易办 CAS 2.0/3.0 协议、多角色身份、课程与教师评价、成理传承、原生 SMTP 发信与审核管理后台）。
 > 公网过渡地址：`http://43.167.191.196:8190`（后续绑定域名后切 `https://<SERVER_NAME>`）。
 
 ## 认证头约定
@@ -31,8 +31,13 @@
 | `POST` | `/auth/email/request` | `{ email }` | `200 { ok: true, sent: true, expiresInSeconds: 600 }`（仅 `@stu.cdut.edu.cn` / `@cdut.edu.cn`，60s 冷却） |
 | `POST` | `/auth/email/verify` | `{ email, code }` | `200 { ok: true, token, anonymousName }` |
 | `POST` | `/auth/invite/verify` | `{ code }` | `200 { ok: true, token, anonymousName }`（一次性，重复使用返回 `409`） |
-| `GET` | `/auth/me` | 无（带认证头） | `200 { ok: true, authenticated: true, anonymousName }` 或 `{ ok: true, authenticated: false }` |
+| `GET` | `/auth/me` | 无（带认证头） | `200 { ok: true, authenticated: true, anonymousName, role, roleLabel, authMethod }` |
 | `POST` | `/auth/logout` | 无（带认证头） | `200 { ok: true }` |
+| `GET` | `/auth/cas/status` | 无 | `200 { ok, enabled, provider, casBase, callbackConfigured, loginPath }` |
+| `GET` | `/auth/cas/login` | 无 | `302` 跳转 `cas.paas.cdut.edu.cn/cas/login?service=...`（未启用返回 `503`） |
+| `GET` | `/auth/cas/callback` | `?ticket=ST-xxx` | 服务端校验 ticket + 防重放，映射匿名号并 `302` 至 `/#/auth/cas?code=...` |
+| `POST` | `/auth/cas/exchange` | `{ code }` | 消费一次性 `code`，返回 `200 { ok, token, anonymousName, role, roleLabel, authMethod: "cas" }` |
+| `GET` | `/auth/cas/logout` | 无 | `302` 跳转学校 CAS 官方单点登出页 |
 
 > 安全说明：`POST /auth/invite/reset` 仅在本地非生产模式下可用；`NODE_ENV=production` 时固定返回 `403`。
 

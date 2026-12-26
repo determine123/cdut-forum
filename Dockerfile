@@ -12,7 +12,7 @@ ENV NODE_ENV=production \
     PORT=4190 \
     WEB_ROOT=/app/web
 
-COPY --chown=node:node server/server.mjs server/smtp.mjs server/store.mjs ./server/
+COPY --chown=node:node server/server.mjs server/smtp.mjs server/store.mjs server/cas.mjs ./server/
 COPY --chown=node:node ${WEB_SRC} ./web
 
 RUN test -f /app/web/index.html && mkdir -p /data && chown node:node /data
