@@ -67,13 +67,13 @@
         <div class="card">
           <div class="card-head">
             <span class="dot"></span>
-            <h3>在线地址</h3>
+            <h3>在线地址 · v0.15.0</h3>
           </div>
           <p class="addr">
             <a id="webLink" href="http://43.167.191.196:8190/" target="_blank" rel="noopener">http://43.167.191.196:8190/</a>
           </p>
           <p class="note">
-            当前为公网过渡访问地址（东京节点，采用浏览器安全端口 <code>8190</code> 避开 4190 的 <code>ERR_UNSAFE_PORT</code> 限制）；后续绑定域名后切换 HTTPS，网页端默认随当前域名同源请求 API。
+            集成多角色发现流（本科 / 研博 / 教研 / 校友）、Markdown 发帖与实时预览、课程与教师评价、成理传承开源资料库、可视化周课表与目标绩点反推工具，全站启用 gzip 压缩。当前为东京公网过渡地址（端口 <code>8190</code>），后续绑定域名后切换 HTTPS。
           </p>
           <div class="cta-row">
             <a class="btn btn-primary" id="openWeb" href="http://43.167.191.196:8190/" target="_blank" rel="noopener">打开网页端</a>
@@ -85,9 +85,9 @@
 
     <section id="download" class="section section-alt">
       <div class="wrap">
-        <h2>② Android 手机端（及电脑客户端）</h2>
+        <h2>② Android 手机端（公网最新版 v0.3.1）</h2>
         <p class="section-desc">
-          网页端稳定后重点推进 Android 手机端与桌面客户端。当前提供 <code>v0.1.0</code> 预览安装包（arm64，debug 签名），后续将同步发帖/回帖能力并切换公网后端与正式签名证书。
+          已接入公网社区读写（发帖 / 回帖 / 点赞 / 举报）、多角色身份、评课选课、成理传承、本地课表 / GPA / 模拟排课工具箱，并内置<strong>砚湖易办 CAS 深链回调登录</strong>（<code>cdutforum://auth/cas</code>）。
         </p>
         <div class="download-grid">
           <article class="dl-card">
@@ -95,17 +95,17 @@
               <img src="assets/icon-192.png" alt="" width="44" height="44">
               <div>
                 <h3>Android · arm64</h3>
-                <p class="meta">APK · v0.1.0 · 预览版</p>
+                <p class="meta">APK · v0.3.1 · 公网正式联调版</p>
               </div>
             </div>
             <p class="dl-note">
-              离线演示开箱可读；配置公网后端地址后即可联调真实论坛（<code>--dart-define=BACKEND_URL=...</code>）。
+              已直连公网后端 <code>http://43.167.191.196:8190</code>；内置砚湖易办 CAS 深链自动回跳与一次性登录码换票（待学校网信处登记正式域名白名单后服务端一键启用，无需重装 App）。
             </p>
-            <a class="btn btn-primary btn-block" href="https://github.com/determine123/cdut-forum/releases/download/v0.1.0/cdut-forum-v0.1.0-arm64.apk">
-              下载 APK（v0.1.0）
+            <a class="btn btn-primary btn-block" href="https://github.com/determine123/cdut-forum/releases/download/v0.3.1/cdut-forum-v0.3.1-arm64.apk">
+              下载 APK（v0.3.1）
             </a>
             <p class="fine">
-              安装前请允许「安装未知来源应用」。Release 页面：<a href="https://github.com/determine123/cdut-forum/releases/tag/v0.1.0" rel="noopener">v0.1.0</a>
+              安装前请允许「安装未知来源应用」。Release 页面：<a href="https://github.com/determine123/cdut-forum/releases/tag/v0.3.1" rel="noopener">v0.3.1</a>（含 SHA-256 校验值）
             </p>
           </article>
 
@@ -171,8 +171,8 @@
         <h2>关于</h2>
         <div class="about-grid">
           <div class="about-card">
-            <h3>谁能用</h3>
-            <p>仅限成都理工大学在读学生、校友与教职工。准入方式：校园邮箱验证码（<code>@stu.cdut.edu.cn</code> / <code>@cdut.edu.cn</code>）、学校统一身份认证（砚湖易办 CAS，二期）或校友邀请码。</p>
+            <h3>谁能用与登录方式</h3>
+            <p>仅限成都理工大学在读本科生、研究生、教职工与校友。网页端、服务端与 Android 端均已接入标准<strong>砚湖易办统一身份认证（CAS 2.0/3.0）</strong>与深链回调协议，待学校网信处完成正式域名回调白名单登记后一键启用；过渡期支持校园邮箱验证码（<code>@stu.cdut.edu.cn</code> / <code>@cdut.edu.cn</code>）与校友邀请码登录。</p>
           </div>
           <div class="about-card">
             <h3>隐私</h3>
