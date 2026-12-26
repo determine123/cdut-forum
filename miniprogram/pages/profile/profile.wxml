@@ -29,6 +29,6 @@
   </view>
 
   <view class="card tip-card muted">
-    阶段路线：① 网页端 Flow（优先上线） → ② 本微信小程序（须配置已备案 HTTPS 域名与合规主体） → ③ Android / iOS 原生端。
+    阶段路线：① 网页端 Flow（电脑+手机优先） → ② Android 手机端与官网同步 → ③ 本微信小程序（须备齐备案 HTTPS 域名与合规主体）。
   </view>
 </view>

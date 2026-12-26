@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>成理校内论坛 · 成都理工大学校内社区</title>
-  <meta name="description" content="成理校内论坛：成都理工大学校内社区（非官方 · 已获学校授权）。网页端 Flow 优先、微信小程序端筹备中、手机原生端后续推进，校园邮箱验证码 + 校友邀请码准入，匿名发帖。">
+  <meta name="description" content="成理校内论坛：成都理工大学校内社区（非官方 · 已获学校授权）。优先提供电脑与手机网页端，紧随推进 Android 手机端，最后推出微信小程序，校园邮箱验证码 + 校友邀请码准入，匿名发帖。">
   <meta name="theme-color" content="#0E6F6B">
   <link rel="icon" type="image/png" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
   <meta property="og:title" content="成理校内论坛 · 成都理工大学校内社区">
-  <meta property="og:description" content="成都理工大学校内社区：网页端 Flow 优先上线，微信小程序端紧随其后，校园邮箱验证码 / 校友邀请码准入，匿名发帖。">
+  <meta property="og:description" content="成都理工大学校内社区：电脑与手机网页端优先上线，Android 手机端紧随其后，微信小程序最后推进。">
   <meta property="og:type" content="website">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -22,8 +22,8 @@
       </a>
       <nav class="nav" aria-label="主导航">
         <a href="#web">网页端</a>
+        <a href="#download">Android 手机端</a>
         <a href="#miniprogram">微信小程序</a>
-        <a href="#download">手机端 APK</a>
         <a href="#about">关于</a>
       </nav>
       <button class="theme-toggle" id="themeToggle" type="button" aria-label="切换浅色 / 深色">
@@ -38,14 +38,14 @@
         <div class="hero-copy">
           <p class="eyebrow">成都理工大学 · 校内社区 · 非官方</p>
           <h1>成理校内论坛</h1>
-          <p class="tagline">只给成理人自己的校内社区：优先开放零安装门槛的网页端信息流，随后推进微信小程序，最后收口 Android / iOS 手机应用端。</p>
+          <p class="tagline">只给成理人自己的校内社区：优先打磨电脑与手机网页端，随后完善 Android 手机端，最后推进微信小程序端。</p>
           <div class="cta-row">
             <a class="btn btn-primary" href="#web">打开网页端</a>
-            <a class="btn btn-ghost" href="#miniprogram">微信小程序（筹备中）</a>
+            <a class="btn btn-ghost" href="#download">下载 Android 端</a>
           </div>
           <ul class="hero-tags">
-            <li>网页端优先</li>
-            <li>微信小程序筹备中</li>
+            <li>电脑 / 手机网页端优先</li>
+            <li>Android arm64</li>
             <li>GPL-3.0</li>
             <li>不保存学校密码</li>
             <li>匿名身份</li>
@@ -59,10 +59,10 @@
 
     <section id="web" class="section">
       <div class="wrap">
-        <h2>① 网页端 Flow · 打开浏览器就能用</h2>
+        <h2>① 网页端 Flow · 电脑与手机打开就能用</h2>
         <p class="section-desc">
-          参考现代信息流论坛体验打造：<strong>手机浏览器</strong>与微信内打开即为轻快移动版，桌面浏览器自动切换宽屏三栏。
-          支持 PWA「添加到主屏幕」，与 API 同源托管、无需安装。
+          同一套响应式网页端同时覆盖<strong>电脑宽屏三栏</strong>与<strong>手机单列移动版</strong>；
+          手机浏览器支持「添加到主屏幕」像 App 一样全屏使用，与 API 同源托管、无需安装。
         </p>
         <div class="card">
           <div class="card-head">
@@ -83,68 +83,26 @@
       </div>
     </section>
 
-    <section id="miniprogram" class="section section-alt">
+    <section id="download" class="section section-alt">
       <div class="wrap">
-        <h2>② 微信小程序端 · 筹备与内测中</h2>
+        <h2>② Android 手机端（及电脑客户端）</h2>
         <p class="section-desc">
-          原生微信小程序工程（<code>miniprogram/</code>）已就绪，复用同一套 Discourse 同构接口与校园邮箱/邀请码准入，可在微信开发者工具直接预览。
+          网页端稳定后重点推进 Android 手机端与桌面客户端。当前提供 <code>v0.1.0</code> 预览安装包（arm64，debug 签名），后续将同步发帖/回帖能力并切换公网后端与正式签名证书。
         </p>
         <div class="download-grid">
           <article class="dl-card">
             <div class="dl-head">
               <img src="assets/icon-192.png" alt="" width="44" height="44">
               <div>
-                <h3>微信小程序（开发预览版）</h3>
-                <p class="meta">原生 WXML / WXSS · 零构建依赖</p>
+                <h3>Android · arm64</h3>
+                <p class="meta">APK · v0.1.0 · 预览版</p>
               </div>
             </div>
             <p class="dl-note">
-              覆盖发现流、版块、话题楼层、消息与合规准入页，支持浅深色与离线演示预览；绝不在小程序内收集学校统一认证密码。
+              离线演示开箱可读；配置公网后端地址后即可联调真实论坛（<code>--dart-define=BACKEND_URL=...</code>）。
             </p>
-            <a class="btn btn-ghost btn-block" href="https://github.com/determine123/cdut-forum/blob/main/miniprogram/README.md" rel="noopener">
-              查看小程序预览说明
-            </a>
-          </article>
-
-          <article class="dl-card">
-            <div class="dl-head">
-              <img src="assets/icon-192.png" alt="" width="44" height="44">
-              <div>
-                <h3>正式上架前需满足</h3>
-                <p class="meta">域名 · 主体资质 · 内容安全</p>
-              </div>
-            </div>
-            <p class="dl-note">
-              正式版微信小程序不支持裸 IP/HTTP，上线前须完成：已备案 HTTPS 域名、合规主体与类目资质，以及发帖前的微信内容安全审核（<code>msgSecCheck</code>）与举报流程。
-            </p>
-            <a class="btn btn-ghost btn-block" href="https://github.com/determine123/cdut-forum/blob/main/docs/ROADMAP_MULTI_END.md" rel="noopener">
-              查看多端推进路线图
-            </a>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section id="download" class="section">
-      <div class="wrap">
-        <h2>③ 手机原生应用端（后续阶段）</h2>
-        <p class="section-desc">
-          待网页端与微信小程序跑通真实内测后再集中收口 Android / iOS 等各手机应用端。以下保留早期 Flutter 预览包供尝鲜与联调测试。
-        </p>
-        <div class="download-grid">
-          <article class="dl-card">
-            <div class="dl-head">
-              <img src="assets/icon-192.png" alt="" width="44" height="44">
-              <div>
-                <h3>Android · arm64（早期预览）</h3>
-                <p class="meta">APK · v0.1.0 · debug 签名</p>
-              </div>
-            </div>
-            <p class="dl-note">
-              离线演示开箱可读；后续将与公网后端及正式签名证书一并更新（<code>--dart-define=BACKEND_URL=...</code>）。
-            </p>
-            <a class="btn btn-ghost btn-block" href="https://github.com/determine123/cdut-forum/releases/download/v0.1.0/cdut-forum-v0.1.0-arm64.apk">
-              下载预览 APK（v0.1.0）
+            <a class="btn btn-primary btn-block" href="https://github.com/determine123/cdut-forum/releases/download/v0.1.0/cdut-forum-v0.1.0-arm64.apk">
+              下载 APK（v0.1.0）
             </a>
             <p class="fine">
               安装前请允许「安装未知来源应用」。Release 页面：<a href="https://github.com/determine123/cdut-forum/releases/tag/v0.1.0" rel="noopener">v0.1.0</a>
@@ -155,12 +113,54 @@
             <div class="dl-head">
               <img src="assets/icon-192.png" alt="" width="44" height="44">
               <div>
-                <h3>手机优先推荐：网页端 / PWA</h3>
-                <p class="meta">无需安装 · 支持添加到主屏幕</p>
+                <h3>手机 / 电脑优先推荐：网页端 PWA</h3>
+                <p class="meta">零安装 · 随时更新</p>
               </div>
             </div>
-            <p class="dl-note">现阶段手机使用建议直接打开上方网页端 Flow，支持添加到主屏幕全屏体验。</p>
-            <a class="btn btn-primary btn-block" href="#web">前往网页端</a>
+            <p class="dl-note">网页端持续高频迭代，手机与电脑浏览器直接打开即可获取最新功能；手机可添加到主屏幕。</p>
+            <a class="btn btn-ghost btn-block" href="#web">前往网页端</a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="miniprogram" class="section">
+      <div class="wrap">
+        <h2>③ 微信小程序端（最后阶段）</h2>
+        <p class="section-desc">
+          原生微信小程序骨架（<code>miniprogram/</code>）已预留并可在微信开发者工具离线预览，按路线图安排在网页端与 Android 端之后推进上线。
+        </p>
+        <div class="download-grid">
+          <article class="dl-card">
+            <div class="dl-head">
+              <img src="assets/icon-192.png" alt="" width="44" height="44">
+              <div>
+                <h3>微信小程序骨架（预留）</h3>
+                <p class="meta">原生 WXML / WXSS · 零构建依赖</p>
+              </div>
+            </div>
+            <p class="dl-note">
+              已对齐发现流、版块、话题楼层、消息与准入页；绝不在小程序内收集学校统一认证密码。
+            </p>
+            <a class="btn btn-ghost btn-block" href="https://github.com/determine123/cdut-forum/blob/main/miniprogram/README.md" rel="noopener">
+              查看小程序说明
+            </a>
+          </article>
+
+          <article class="dl-card">
+            <div class="dl-head">
+              <img src="assets/icon-192.png" alt="" width="44" height="44">
+              <div>
+                <h3>正式提审前置条件</h3>
+                <p class="meta">域名 · 主体资质 · 内容安全</p>
+              </div>
+            </div>
+            <p class="dl-note">
+              正式版小程序不支持裸 IP/HTTP，上线前须备齐已备案 HTTPS 域名、高校/企业主体类目资质及微信内容安全审核（<code>msgSecCheck</code>）与举报闭环。
+            </p>
+            <a class="btn btn-ghost btn-block" href="https://github.com/determine123/cdut-forum/blob/main/docs/ROADMAP_MULTI_END.md" rel="noopener">
+              查看多端路线图
+            </a>
           </article>
         </div>
       </div>
