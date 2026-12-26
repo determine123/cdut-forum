@@ -1,5 +1,54 @@
 package com.cdutforum.cdut_forum
 
+import android.content.Intent
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    private var pending: Pair<String, MethodChannel.Result>? = null
+
+    override fun configureFlutterEngine(engine: FlutterEngine) {
+        super.configureFlutterEngine(engine)
+        MethodChannel(engine.dartExecutor.binaryMessenger, "cdut/calendar").setMethodCallHandler { call, result ->
+            if (call.method != "save") {
+                result.notImplemented()
+            } else if (pending != null) {
+                result.error("busy", "请先完成导出", null)
+            } else {
+                pending = call.arguments as String to result
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("text/calendar")
+                        .putExtra(Intent.EXTRA_TITLE, "cdut-schedule.ics"), 306)
+                } catch (_: Exception) {
+                    pending = null
+                    result.error("picker", "无法选择保存位置", null)
+                }
+            }
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != 306) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val (calendar, result) = pending ?: return
+        pending = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) {
+            result.success(false)
+            return
+        }
+        Thread {
+            try {
+                checkNotNull(contentResolver.openOutputStream(uri)).bufferedWriter(Charsets.UTF_8).use { it.write(calendar) }
+                runOnUiThread { result.success(true) }
+            } catch (_: Exception) {
+                runOnUiThread { result.error("write", "日历保存失败", null) }
+            }
+        }.start()
+    }
+}

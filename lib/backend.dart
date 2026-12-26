@@ -8,6 +8,9 @@
 library;
 
 import 'dart:convert';
+import 'dart:async';
+
+import 'access_client.dart';
 
 import 'package:http/http.dart' as http;
 
@@ -31,6 +34,11 @@ abstract class ForumBackend {
 
   /// 申请加入（邮箱验证 + 邀请码在真实后端校验；演示模式直接返回成功）。
   Future<void> requestAccess({required String email});
+}
+
+/// 仅在真实后端提供写操作，离线演示不发送请求。
+abstract interface class WritableForumBackend implements ForumBackend {
+  Future<Map<String, dynamic>> submit(String path, Map<String, dynamic> body);
 }
 
 class DemoBackend implements ForumBackend {
@@ -122,6 +130,7 @@ class DemoBackend implements ForumBackend {
     ),
     ForumTopic(
       id: 103,
+      audience: 'undergrad',
       title: '数学建模国赛组队，缺一个会写论文的同学',
       slug: 'math-modeling-team',
       categoryId: 3,
@@ -136,6 +145,7 @@ class DemoBackend implements ForumBackend {
     ),
     ForumTopic(
       id: 104,
+      audience: 'alumni',
       title: '二仙桥到成华大道的这条路，走了四年还是喜欢',
       slug: 'erxianqiao-road',
       categoryId: 1,
@@ -150,6 +160,7 @@ class DemoBackend implements ForumBackend {
     ),
     ForumTopic(
       id: 105,
+      audience: 'grad',
       title: '树洞：期末周压力好大，有人一起自习吗',
       slug: 'final-week-tree-hole',
       categoryId: 6,
@@ -165,6 +176,7 @@ class DemoBackend implements ForumBackend {
     ),
     ForumTopic(
       id: 106,
+      audience: 'faculty',
       title: '2027 届实习经验帖：从投简历到拿 offer',
       slug: 'internship-experience',
       categoryId: 5,
@@ -308,7 +320,9 @@ class DemoBackend implements ForumBackend {
 
   @override
   Future<List<ForumTopic>> topics({int? categoryId}) async {
-    final list = _topics.where((t) => categoryId == null || t.categoryId == categoryId).toList();
+    final list = _topics
+        .where((t) => categoryId == null || t.categoryId == categoryId)
+        .toList();
     list.sort((a, b) {
       if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
       return b.lastPostedAt.compareTo(a.lastPostedAt);
@@ -328,10 +342,12 @@ class DemoBackend implements ForumBackend {
     if (q.isEmpty) return const [];
     final lower = q.toLowerCase();
     return _topics
-        .where((t) =>
-            t.title.toLowerCase().contains(lower) ||
-            t.excerpt.toLowerCase().contains(lower) ||
-            t.tags.any((tag) => tag.toLowerCase().contains(lower)))
+        .where(
+          (t) =>
+              t.title.toLowerCase().contains(lower) ||
+              t.excerpt.toLowerCase().contains(lower) ||
+              t.tags.any((tag) => tag.toLowerCase().contains(lower)),
+        )
         .toList();
   }
 
@@ -341,27 +357,35 @@ class DemoBackend implements ForumBackend {
   @override
   Future<void> requestAccess({required String email}) async {
     // 演示模式：校验邮箱域名是否属于成理白名单，不真正发信。
-    final domain = email.split('@').last.toLowerCase();
-    const allowed = {'stu.cdut.edu.cn', 'cdut.edu.cn'};
-    if (!allowed.contains(domain)) {
-      throw const FormatException('仅支持成都理工大学校园邮箱（@stu.cdut.edu.cn / @cdut.edu.cn）');
+    if (!isCampusEmail(email)) {
+      throw const FormatException(
+        '仅支持成都理工大学校园邮箱（@stu.cdut.edu.cn / @cdut.edu.cn）',
+      );
     }
   }
 }
-
 
 /// 自建 Discourse 后端适配。
 ///
 /// 部署好 Discourse 后，通过 [baseUrl] 指向站点（如 `https://bbs.example.org`）。
 /// 可选 [apiKey] 走服务端只读接口；匿名身份由服务端映射，客户端不接触学号。
-class DiscourseBackend implements ForumBackend {
+class DiscourseBackend implements WritableForumBackend {
   DiscourseBackend({
     required this.baseUrl,
     http.Client? httpClient,
     this.apiKey,
-    this.userAgent = 'cdut-forum-flutter/0.1',
-  })  : _http = httpClient ?? http.Client(),
-        _base = Uri.parse(baseUrl.endsWith('/') ? baseUrl : '$baseUrl/');
+    this.timeout = const Duration(seconds: 12),
+    this.userAgent = 'cdut-forum-flutter/0.3.0',
+  }) : _http = httpClient ?? http.Client(),
+       _base = Uri.parse(baseUrl.endsWith('/') ? baseUrl : '$baseUrl/');
+
+  final Duration timeout;
+  String? sessionToken;
+  Future<String> health() async {
+    final data = await _getJson('api/v1/health');
+    if (data['ok'] != true) throw const FormatException('服务暂不可用');
+    return data['version']?.toString() ?? '';
+  }
 
   final String baseUrl;
   final String? apiKey;
@@ -373,17 +397,64 @@ class DiscourseBackend implements ForumBackend {
   BackendReachability get reachability => BackendReachability.online;
 
   Map<String, String> get _headers => {
-        'Accept': 'application/json',
-        'User-Agent': userAgent,
-        if (apiKey != null) ...{
-          'Api-Key': apiKey!,
-          'Api-Username': 'system',
-        },
-      };
+    'Accept': 'application/json',
+    'User-Agent': userAgent,
+    if (sessionToken != null) 'Authorization': 'Bearer $sessionToken',
+    if (apiKey != null && sessionToken == null) ...{
+      'Api-Key': apiKey!,
+      'Api-Username': 'system',
+    },
+  };
 
-  Future<Map<String, dynamic>> _getJson(String path, [Map<String, String>? query]) async {
+  Future<Map<String, dynamic>> campus(String path) => _getJson('api/v1/$path');
+
+  @override
+  Future<Map<String, dynamic>> submit(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    if (_base.resolve(path).origin != _base.origin) {
+      throw const FormatException('地址无效');
+    }
+    if (sessionToken == null) throw const FormatException('请先在「我的」登录');
+    try {
+      final response = await _http
+          .post(
+            _base.resolve(path),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: jsonEncode(body),
+          )
+          .timeout(timeout);
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      if (data is! Map<String, dynamic>) throw const FormatException('响应异常');
+      if (response.statusCode == 401) {
+        throw const FormatException('登录已过期，请重新登录');
+      }
+      if (data['ok'] != true || response.statusCode >= 400) {
+        throw FormatException(data['error']?.toString() ?? '提交失败');
+      }
+      return data;
+    } on TimeoutException {
+      throw const FormatException('请求超时，请刷新确认后再提交');
+    } on http.ClientException {
+      throw const FormatException('网络异常，请检查连接');
+    }
+  }
+
+  Future<Map<String, dynamic>> _getJson(
+    String path, [
+    Map<String, String>? query,
+  ]) async {
     final uri = _base.resolve(path).replace(queryParameters: query);
-    final response = await _http.get(uri, headers: _headers);
+    late http.Response response;
+    try {
+      response = await _http.get(uri, headers: _headers).timeout(timeout);
+    } on TimeoutException {
+      throw const FormatException('连接超时，请稍后重试');
+    } on http.ClientException {
+      throw const FormatException('无法连接服务，请检查网络后重试');
+    }
+    if (response.statusCode == 401) throw const FormatException('请重新登录');
     if (response.statusCode == 403) {
       throw const FormatException('需要登录或更高权限才能访问该接口');
     }
@@ -409,7 +480,9 @@ class DiscourseBackend implements ForumBackend {
 
   @override
   Future<List<ForumTopic>> topics({int? categoryId}) async {
-    final path = categoryId == null ? 'latest.json' : 'c/$categoryId/l/latest.json';
+    final path = categoryId == null
+        ? 'latest.json'
+        : 'c/$categoryId/l/latest.json';
     final json = await _getJson(path);
     final list = (json['topic_list']?['topics'] as List? ?? const []);
     return list.map((e) => _topicFromJson(e as Map<String, dynamic>)).toList();
@@ -450,9 +523,15 @@ class DiscourseBackend implements ForumBackend {
           _ => 'system',
         },
         topicId: (n['topic_id'] as num?)?.toInt() ?? 0,
-        actor: ForumUser(anonymousName: (data['display_username'] ?? '系统').toString()),
-        excerpt: (data['original_post_excerpt'] ?? data['topic_title'] ?? '有新动态').toString(),
-        createdAt: DateTime.tryParse(n['created_at']?.toString() ?? '') ?? DateTime.now(),
+        actor: ForumUser(
+          anonymousName: (data['display_username'] ?? '系统').toString(),
+        ),
+        excerpt:
+            (data['original_post_excerpt'] ?? data['topic_title'] ?? '有新动态')
+                .toString(),
+        createdAt:
+            DateTime.tryParse(n['created_at']?.toString() ?? '') ??
+            DateTime.now(),
         read: n['read'] == true,
       );
     }).toList();
@@ -476,21 +555,31 @@ class DiscourseBackend implements ForumBackend {
   }
 
   ForumTopic _topicFromJson(Map<String, dynamic> map) {
-    final lastPosted = DateTime.tryParse(map['last_posted_at']?.toString() ?? '');
+    final lastPosted = DateTime.tryParse(
+      map['last_posted_at']?.toString() ?? '',
+    );
     return ForumTopic(
       id: (map['id'] as num?)?.toInt() ?? 0,
+      audience: map['audience']?.toString() ?? 'all',
       title: (map['title']?.toString() ?? '未命名话题'),
       slug: (map['slug']?.toString() ?? ''),
       categoryId: (map['category_id'] as num?)?.toInt() ?? 0,
-      author: ForumUser(anonymousName: (map['last_poster_username']?.toString() ?? '匿名用户')),
-      createdAt: DateTime.tryParse(map['created_at']?.toString() ?? '') ?? DateTime.now(),
+      author: ForumUser(
+        badge: roles[map['author_role']],
+        anonymousName: (map['last_poster_username']?.toString() ?? '匿名用户'),
+      ),
+      createdAt:
+          DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+          DateTime.now(),
       replyCount: (map['reply_count'] as num?)?.toInt() ?? 0,
       viewCount: (map['views'] as num?)?.toInt() ?? 0,
       likeCount: (map['like_count'] as num?)?.toInt() ?? 0,
       lastPostedAt: lastPosted ?? DateTime.now(),
       isPinned: map['pinned'] == true,
       isLocked: map['closed'] == true,
-      tags: (map['tags'] as List? ?? const []).map((e) => e.toString()).toList(),
+      tags: (map['tags'] as List? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
       excerpt: (map['excerpt']?.toString() ?? ''),
     );
   }
@@ -500,8 +589,13 @@ class DiscourseBackend implements ForumBackend {
       id: (map['id'] as num?)?.toInt() ?? 0,
       topicId: topicId,
       postNumber: (map['post_number'] as num?)?.toInt() ?? 0,
-      author: ForumUser(anonymousName: (map['username']?.toString() ?? '匿名用户')),
-      createdAt: DateTime.tryParse(map['created_at']?.toString() ?? '') ?? DateTime.now(),
+      author: ForumUser(
+        badge: roles[map['author_role']],
+        anonymousName: (map['username']?.toString() ?? '匿名用户'),
+      ),
+      createdAt:
+          DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+          DateTime.now(),
       body: (map['cooked']?.toString() ?? map['raw']?.toString() ?? ''),
       likeCount: (map['like_count'] as num?)?.toInt() ?? 0,
     );

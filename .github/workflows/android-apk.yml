@@ -1,0 +1,45 @@
+name: Android arm64 APK
+on:
+  workflow_dispatch:
+    inputs:
+      BACKEND_URL:
+        description: 后端地址（留空使用离线演示）
+        default: http://43.167.191.196:8190
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - name: 构建测试包
+        env:
+          BACKEND_URL: ${{ inputs.BACKEND_URL }}
+        run: |
+          flutter build apk --release --target-platform android-arm64 --dart-define="BACKEND_URL=$BACKEND_URL"
+          cd build/app/outputs/flutter-apk
+          sha256sum app-release.apk > app-release.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cdut-forum-android-arm64
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/flutter-apk/app-release.apk.sha256
+          if-no-files-found: error

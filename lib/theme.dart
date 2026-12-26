@@ -5,6 +5,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 abstract final class CdutColors {
   static const lake = Color(0xFF0E6F6B);
@@ -17,17 +18,16 @@ ThemeData buildCdutTheme(Brightness brightness) {
   final scheme = ColorScheme.fromSeed(
     seedColor: CdutColors.lake,
     brightness: brightness,
-  ).copyWith(
-    secondary: CdutColors.amber,
-    tertiary: CdutColors.pine,
-  );
+  ).copyWith(secondary: CdutColors.amber, tertiary: CdutColors.pine);
 
   final isDark = brightness == Brightness.dark;
   final base = ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     brightness: brightness,
-    scaffoldBackgroundColor: isDark ? const Color(0xFF0F1418) : const Color(0xFFF6F8F8),
+    scaffoldBackgroundColor: isDark
+        ? const Color(0xFF0F1418)
+        : const Color(0xFFF6F8F8),
     visualDensity: VisualDensity.standard,
   );
 
@@ -50,7 +50,12 @@ ThemeData buildCdutTheme(Brightness brightness) {
       ),
     ),
     appBarTheme: AppBarTheme(
-      backgroundColor: isDark ? const Color(0xFF0F1418) : const Color(0xFFF6F8F8),
+      systemOverlayStyle: isDark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
+      backgroundColor: isDark
+          ? const Color(0xFF0F1418)
+          : const Color(0xFFF6F8F8),
       foregroundColor: scheme.onSurface,
       elevation: 0,
       scrolledUnderElevation: 0.5,

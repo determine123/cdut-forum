@@ -3,6 +3,13 @@
 /// 与 Discourse 对齐的简化视图：版块、话题、帖子、匿名用户与通知。
 library;
 
+const roles = {
+  'undergrad': '本科生',
+  'grad': '研究生',
+  'faculty': '教职工',
+  'alumni': '校友',
+};
+
 class ForumCategory {
   const ForumCategory({
     required this.id,
@@ -48,6 +55,7 @@ class ForumTopic {
     required this.viewCount,
     required this.likeCount,
     required this.lastPostedAt,
+    this.audience = 'all',
     this.isPinned = false,
     this.isLocked = false,
     this.tags = const [],
@@ -64,6 +72,9 @@ class ForumTopic {
   final int viewCount;
   final int likeCount;
   final DateTime lastPostedAt;
+  final String audience;
+  bool visibleFor(String role) =>
+      role == 'all' || audience == 'all' || role == audience;
   final bool isPinned;
   final bool isLocked;
   final List<String> tags;

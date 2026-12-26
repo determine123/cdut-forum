@@ -1,40 +1,45 @@
-// 真实 HTTP 联调测试：需要本地服务端在 127.0.0.1:4190 运行
-//   node server/server.mjs
-// 运行：flutter test test/integration_local_test.dart
-//
-// 直接使用 DiscourseBackend / AccessClient（无 mock），验证客户端与后端的数据流。
+// 每次启动独立的临时服务，不访问开发者已有的实例。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:cdut_forum/access_client.dart';
 import 'package:cdut_forum/backend.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const _base = 'http://127.0.0.1:4190';
-
-Future<bool> _serverUp() async {
-  try {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
-    final req = await client.getUrl(Uri.parse('$_base/api/v1/health'));
-    final res = await req.close();
-    await res.drain<void>();
-    client.close();
-    return res.statusCode == 200;
-  } catch (_) {
-    return false;
-  }
-}
-
 void main() {
-  late bool up;
-
+  late String base;
+  late Process server;
   setUpAll(() async {
-    up = await _serverUp();
+    server = await Process.start(
+      'node',
+      [
+        '--input-type=module',
+        '-e',
+        '''
+      import http from 'node:http';
+      import {createApp} from './server/server.mjs';
+      const app = http.createServer(createApp());
+      app.listen(0, '127.0.0.1', () => console.log(app.address().port));
+    ''',
+        'fixture',
+      ],
+      environment: {'CDUT_INVITE_CODE': 'local-test-only'},
+    );
+    addTearDown(() async {
+      server.kill();
+      await server.exitCode;
+    });
+    final port = await server.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .first
+        .timeout(const Duration(seconds: 10));
+    base = 'http://127.0.0.1:${int.parse(port)}';
   });
 
-  DiscourseBackend client() => DiscourseBackend(baseUrl: _base);
+  DiscourseBackend client() => DiscourseBackend(baseUrl: base);
 
   test('真实联调：拉取版块', () async {
-    if (!up) return;
     final backend = client();
     final categories = await backend.categories();
     expect(categories, hasLength(6));
@@ -44,7 +49,6 @@ void main() {
   });
 
   test('真实联调：拉取最新话题，置顶在最前', () async {
-    if (!up) return;
     final backend = client();
     final topics = await backend.topics();
     expect(topics, isNotEmpty);
@@ -54,7 +58,6 @@ void main() {
   });
 
   test('真实联调：按版块筛选', () async {
-    if (!up) return;
     final backend = client();
     final topics = await backend.topics(categoryId: 2);
     expect(topics, isNotEmpty);
@@ -64,7 +67,6 @@ void main() {
   });
 
   test('真实联调：话题详情含楼层', () async {
-    if (!up) return;
     final backend = client();
     final thread = await backend.thread(101);
     expect(thread.topic.title, contains('校庆'));
@@ -75,7 +77,6 @@ void main() {
   });
 
   test('真实联调：搜索命中', () async {
-    if (!up) return;
     final backend = client();
     final result = await backend.search('恐龙');
     expect(result, hasLength(1));
@@ -85,7 +86,6 @@ void main() {
   });
 
   test('真实联调：通知列表', () async {
-    if (!up) return;
     final backend = client();
     final items = await backend.notifications();
     expect(items, isNotEmpty);
@@ -93,30 +93,21 @@ void main() {
     backend.close();
   });
 
-  test('真实联调：校园邮箱验证码准入全流程', () async {
-    if (!up) return;
-    final access = AccessClient(baseUrl: _base);
+  test('真实联调：非校园邮箱拦截与未启用发信状态', () async {
+    final access = AccessClient(baseUrl: base);
     // 非校园邮箱应被拒绝
     await expectLater(
       access.requestEmailCode('someone@gmail.com'),
       throwsA(isA<AccessException>()),
     );
-    // 校园邮箱：发送验证码（服务端日志会打印验证码）
-    await access.requestEmailCode('student@cdut.edu.cn');
-    expect(true, isTrue); // 请求成功即未抛异常
+    // 独立服务未配置 SMTP，不得提示用户查收邮件。
+    expect(await access.requestEmailCode('student@cdut.edu.cn'), isFalse);
     access.close();
   });
 
   test('真实联调：邀请码准入', () async {
-    if (!up) return;
-    // 联调前重置邀请码使用状态（重新启动服务端同样会重置）
-    final http = HttpClient();
-    final req = await http.postUrl(Uri.parse('$_base/auth/invite/reset'));
-    final res = await req.close();
-    await res.drain<void>();
-    http.close();
-    final access = AccessClient(baseUrl: _base);
-    final session = await access.verifyInvite('CDUT-2026-DEMO');
+    final access = AccessClient(baseUrl: base);
+    final session = await access.verifyInvite('local-test-only');
     expect(session.token, isNotEmpty);
     expect(session.anonymousName, isNotEmpty);
     access.close();
