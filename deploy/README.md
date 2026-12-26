@@ -8,8 +8,9 @@
 
 > **重要合规与过渡期边界**
 > - 服务端已支持原子 JSON 持久化（`DATA_FILE`，systemd 通过 `StateDirectory=cdut-forum` 写入 `/var/lib/cdut-forum/data.json`），重启保留话题、楼层、会话、点赞、举报与已用邀请码哈希；持久化文件**不保存明文密码、不保存明文邮箱、不保存明文邀请码**。
-> - 生产模式（`NODE_ENV=production`）已默认**禁用** `POST /auth/invite/reset`（返回 `403`），并内置基础防刷限流；邮箱验证码当前仍打印在服务端日志（待接入 SMTP）。
-> - 请在 `deploy/.env` / `/etc/cdut-forum.env` 中配置随机 `CDUT_INVITE_CODE`（支持逗号分隔多个一次性邀请码）；校园邮箱白名单保持 `@stu.cdut.edu.cn` / `@cdut.edu.cn`。
+> - 生产模式（`NODE_ENV=production`）已默认**禁用** `POST /auth/invite/reset`（返回 `403`），并内置基础防刷限流；配置 `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` 后校园邮箱验证码自动经原生 TLS/STARTTLS SMTP 真发邮件，未配置时回退服务端日志模式。
+> - 配置随机 `ADMIN_TOKEN` 后可访问网页端 `#/admin` 处理举报/版权下架、批量签发一次性邀请码与查看审核日志；未配置时管理接口自动关闭（`503`）。
+> - 请在 `deploy/.env` / `/etc/cdut-forum.env` 中配置随机 `CDUT_INVITE_CODE` 与 `ADMIN_TOKEN`；校园邮箱白名单保持 `@stu.cdut.edu.cn` / `@cdut.edu.cn`。
 
 ## 1. 方式 A：Docker Compose 部署（推荐）
 

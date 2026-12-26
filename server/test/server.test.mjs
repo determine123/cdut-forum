@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import net from "node:net";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -354,4 +355,178 @@ test("多角色切换、课程教师评价与成理传承闭环", async () => {
     reason: "测试版权下架申请",
   }, token);
   assert.equal(repHer.status, 201);
+});
+
+test("原生 SMTP 客户端端到端发信与校园邮箱验证码登录闭环", async () => {
+  const received = { authUser: "", authPass: "", mailFrom: "", rcptTo: "", data: "" };
+  const mockSmtp = net.createServer((sock) => {
+    let stage = "cmd";
+    let buf = "";
+    let dataLines = [];
+    sock.write("220 mock.smtp.local ESMTP ready\r\n");
+    sock.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let idx;
+      while ((idx = buf.indexOf("\r\n")) !== -1) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        if (stage === "data") {
+          if (line === ".") {
+            received.data = dataLines.join("\r\n");
+            stage = "cmd";
+            sock.write("250 2.0.0 OK queued\r\n");
+          } else {
+            dataLines.push(line);
+          }
+          continue;
+        }
+        if (stage === "auth_user") {
+          received.authUser = Buffer.from(line, "base64").toString("utf8");
+          stage = "auth_pass";
+          sock.write("334 UGFzc3dvcmQ6\r\n");
+          continue;
+        }
+        if (stage === "auth_pass") {
+          received.authPass = Buffer.from(line, "base64").toString("utf8");
+          stage = "cmd";
+          sock.write("235 2.7.0 Authentication successful\r\n");
+          continue;
+        }
+        if (/^EHLO/i.test(line)) sock.write("250-mock.smtp.local\r\n250 AUTH LOGIN\r\n");
+        else if (/^AUTH LOGIN/i.test(line)) { stage = "auth_user"; sock.write("334 VXNlcm5hbWU6\r\n"); }
+        else if (/^MAIL FROM:/i.test(line)) { received.mailFrom = line; sock.write("250 OK\r\n"); }
+        else if (/^RCPT TO:/i.test(line)) { received.rcptTo = line; sock.write("250 OK\r\n"); }
+        else if (/^DATA$/i.test(line)) { stage = "data"; dataLines = []; sock.write("354 End data with <CR><LF>.<CR><LF>\r\n"); }
+        else if (/^QUIT$/i.test(line)) { sock.write("221 Bye\r\n"); sock.end(); }
+        else sock.write("250 OK\r\n");
+      }
+    });
+  });
+
+  await new Promise((r) => mockSmtp.listen(0, "127.0.0.1", r));
+  const smtpPort = mockSmtp.address().port;
+
+  const s = http.createServer(createApp({
+    rateLimit: false,
+    smtp: {
+      host: "127.0.0.1",
+      port: smtpPort,
+      secure: false,
+      allowInsecure: true,
+      user: "noreply@cdut-test.local",
+      pass: "secret-pass",
+      from: "成理校内论坛 <noreply@cdut-test.local>",
+    },
+  }));
+  await new Promise((r) => s.listen(0, "127.0.0.1", r));
+  const u = `http://127.0.0.1:${s.address().port}`;
+
+  try {
+    const h = await (await fetch(u + "/api/v1/health")).json();
+    assert.equal(h.auth.smtp, true);
+
+    const reqCode = await (await fetch(u + "/auth/email/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "20260001@stu.cdut.edu.cn" }),
+    })).json();
+    assert.equal(reqCode.ok, true);
+    assert.equal(reqCode.delivery, "smtp");
+    assert.equal(received.authUser, "noreply@cdut-test.local");
+    assert.equal(received.authPass, "secret-pass");
+    assert.ok(received.rcptTo.includes("20260001@stu.cdut.edu.cn"));
+
+    const m = /验证码为：(\d{6})/.exec(received.data);
+    assert.ok(m, "邮件正文应包含 6 位验证码");
+
+    const verified = await (await fetch(u + "/auth/email/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "20260001@stu.cdut.edu.cn", code: m[1], role: "undergrad" }),
+    })).json();
+    assert.equal(verified.ok, true);
+    assert.ok(verified.token);
+    assert.equal(verified.role, "undergrad");
+  } finally {
+    await new Promise((r) => s.close(r));
+    await new Promise((r) => mockSmtp.close(r));
+  }
+});
+
+test("审核与管理后台：未配置 503、错误令牌 401、签发动态邀请码与下架被举报内容", async () => {
+  // 默认实例未配 ADMIN_TOKEN → fail-closed 503
+  const noCfg = await fetch(base + "/api/v1/admin/overview");
+  assert.equal(noCfg.status, 503);
+
+  const ADMIN = "super-secret-admin-token-123";
+  const s = http.createServer(createApp({ adminToken: ADMIN, rateLimit: false }));
+  await new Promise((r) => s.listen(0, "127.0.0.1", r));
+  const u = `http://127.0.0.1:${s.address().port}`;
+  const adminHdr = { "Content-Type": "application/json", "X-Admin-Token": ADMIN };
+
+  try {
+    // 错误令牌被拒
+    const bad = await fetch(u + "/api/v1/admin/overview", { headers: { "X-Admin-Token": "wrong" } });
+    assert.equal(bad.status, 401);
+
+    // 签发 2 个动态邀请码
+    const issued = await (await fetch(u + "/api/v1/admin/invites", {
+      method: "POST",
+      headers: adminHdr,
+      body: JSON.stringify({ count: 2, note: "2026 校友批次" }),
+    })).json();
+    assert.equal(issued.ok, true);
+    assert.equal(issued.created.length, 2);
+    const dynCode = issued.created[0].code;
+
+    // 使用动态邀请码登录，第二次复用被 409 拒绝
+    const login = await (await fetch(u + "/auth/invite/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: dynCode }),
+    })).json();
+    assert.equal(login.ok, true);
+    const reuse = await fetch(u + "/auth/invite/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: dynCode }),
+    });
+    assert.equal(reuse.status, 409);
+
+    // 投稿一条传承并举报，再由管理员一键下架
+    const userHdr = { "Content-Type": "application/json", Authorization: `Bearer ${login.token}` };
+    const hItem = await (await fetch(u + "/api/v1/heritage", {
+      method: "POST",
+      headers: userHdr,
+      body: JSON.stringify({ title: "待下架测试条目", category: "notes", level: "undergrad", content: "超过十个字的违规测试内容用于验证管理员下架。" }),
+    })).json();
+    const hid = hItem.item.id;
+
+    const rep = await (await fetch(u + "/reports", {
+      method: "POST",
+      headers: userHdr,
+      body: JSON.stringify({ target_type: "heritage", target_id: hid, reason: "版权下架测试" }),
+    })).json();
+
+    const list = await (await fetch(u + "/api/v1/admin/reports?status=open", { headers: adminHdr })).json();
+    assert.equal(list.reports.length, 1);
+    assert.ok(list.reports[0].target_preview.includes("待下架测试条目"));
+
+    const resolved = await (await fetch(u + `/api/v1/admin/reports/${rep.id}/resolve`, {
+      method: "POST",
+      headers: adminHdr,
+      body: JSON.stringify({ action: "remove", note: "已核实版权并下架" }),
+    })).json();
+    assert.equal(resolved.ok, true);
+    assert.equal(resolved.effected, true);
+
+    // 确认该传承条目已从前台移除且写入审计日志
+    const afterH = await (await fetch(u + "/api/v1/heritage")).json();
+    assert.equal(afterH.items.some((x) => x.id === hid), false);
+
+    const audit = await (await fetch(u + "/api/v1/admin/audit", { headers: adminHdr })).json();
+    assert.ok(audit.logs.some((l) => l.action === "report:remove" && l.target_id === hid));
+  } finally {
+    await new Promise((r) => s.close(r));
+  }
 });

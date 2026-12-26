@@ -2,6 +2,7 @@
 // 原则：不保存统一身份认证密码；对外仅显示匿名号与角色标签；所有动态内容纯文本渲染防 XSS。
 import { renderCourses, renderCourseDetail, renderHeritage } from './sections.js';
 import { renderTools, queueCourseForPlanner } from './tools.js';
+import { renderAdmin } from './admin.js';
 
 const CAMPUS_DOMAINS = new Set(['stu.cdut.edu.cn', 'cdut.edu.cn']);
 const SESSION_KEY = 'cdut-flow-session';
@@ -379,6 +380,7 @@ function syncChrome() {
     tools: '校园工具',
     notifications: '消息',
     profile: '我的',
+    admin: '审核管理',
   };
   const inDetail = state.topicId !== null || state.courseId !== null;
   els.topbarTitle.textContent = state.topicId !== null
@@ -822,6 +824,10 @@ function renderProfile() {
     ]) },
     h('span', {}, '社区规则与隐私'),
     h('small', {}, '查看说明')),
+    h('button', { type: 'button', class: 'menu-row', onClick: () => { window.location.hash = '#/admin'; } },
+      h('span', {}, '社区审核管理'),
+      h('small', {}, '举报处理与邀请码签发（管理员）'),
+    ),
     h('div', { class: 'menu-row', style: 'cursor:default;' },
       h('span', {}, '当前连接'),
       h('small', {}, state.demoMode ? '离线演示模式' : (API_BASE || window.location.origin)),
@@ -1023,8 +1029,14 @@ function openLoginModal(onSuccess) {
     if (state.demoMode) return setMsg(emailMsg, '离线演示模式无法发信，请连接服务端后访问', true);
     sendBtn.disabled = true;
     try {
-      await apiPost('/auth/email/request', { email });
-      setMsg(emailMsg, '验证码已生成（过渡期在服务端日志查看，10 分钟内有效）', true);
+      const res = await apiPost('/auth/email/request', { email });
+      setMsg(
+        emailMsg,
+        res.delivery === 'smtp'
+          ? '验证码邮件已发送至你的校园邮箱，请查收收件箱（10 分钟内有效）'
+          : '验证码已生成（当前未配置 SMTP，请在服务端日志查看，10 分钟内有效）',
+        true,
+      );
     } catch (e) {
       setMsg(emailMsg, e.message);
     } finally {
@@ -1090,6 +1102,7 @@ function makeModuleCtx() {
   return {
     h,
     view: els.view,
+    apiBase: API_BASE,
     apiGet,
     apiPost,
     skeletonList,
@@ -1125,6 +1138,7 @@ function parseRoute() {
   else if (hash.startsWith('#/heritage')) state.tab = 'heritage';
   else if (hash.startsWith('#/tools')) state.tab = 'tools';
   else if (hash.startsWith('#/notifications')) state.tab = 'notifications';
+  else if (hash.startsWith('#/admin')) state.tab = 'admin';
   else if (hash.startsWith('#/profile')) state.tab = 'profile';
   else state.tab = 'feed';
 }
@@ -1138,6 +1152,7 @@ async function renderCurrent() {
   if (state.tab === 'heritage') return renderHeritage(makeModuleCtx());
   if (state.tab === 'tools') return renderTools(makeModuleCtx());
   if (state.tab === 'notifications') return renderNotifications();
+  if (state.tab === 'admin') return renderAdmin(makeModuleCtx());
   if (state.tab === 'profile') return renderProfile();
   return renderFeed();
 }

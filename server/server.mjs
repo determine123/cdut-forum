@@ -2,50 +2,30 @@
 /**
  * 成理校内论坛 · 过渡服务端（Node 零依赖）
  *
- * 1. Discourse 同构读/写接口（与 Android / Web / 小程序共用）：
- *    GET  /api/v1/health
- *    GET  /categories.json
- *    GET  /latest.json?audience=all|undergrad|grad|faculty|alumni
- *    GET  /c/:id/l/latest.json
- *    GET  /t/:id.json
- *    GET  /search.json?q=
- *    GET  /notifications.json?recent=true
- *    POST /topics               { title, category_id, raw, tags?, audience? }
- *    POST /t/:id/posts          { raw, reply_to_post_number? }
- *    POST /posts/:id/like
- *    POST /reports              { target_type, target_id, reason }
- *
- * 2. 准入与多角色身份（本科生 / 研究生 / 教师 / 校友）：
- *    POST /auth/email/request   { email }
- *    POST /auth/email/verify    { email, code, role? }
- *    POST /auth/invite/verify   { code, role? }
- *    GET  /auth/me
- *    POST /auth/role            { role }
- *    POST /auth/logout
- *
- * 3. 课程与教师评价（选课指南）：
- *    GET  /api/v1/courses?q=&college=&level=
- *    GET  /api/v1/courses/:id
- *    POST /api/v1/courses                 { name, teacher, college, level, credits?, schedule_hint? }
- *    POST /api/v1/courses/:id/reviews     { overall, clarity, grading, workload, semester?, comment }
- *
- * 4. 成理传承（原创笔记 / 复习提纲 / 实验经验 / 开源资料索引）：
- *    GET  /api/v1/heritage?q=&category=&level=&course_id=
- *    POST /api/v1/heritage                { title, category, level, college?, course_id?, summary, content, repo_url?, license? }
- *    POST /api/v1/heritage/:id/star
+ * 1. Discourse 同构读/写接口（与 Android / Web / 小程序共用）
+ * 2. 准入与多角色身份（本科生 / 研究生 / 教师 / 校友；支持原生 SMTP 真发信与动态邀请码）
+ * 3. 课程与教师评价（选课指南）+ 成理传承（资料共享库）
+ * 4. 轻量审核与管理后台（受 ADMIN_TOKEN 保护）：
+ *    GET  /api/v1/admin/overview
+ *    GET  /api/v1/admin/reports
+ *    POST /api/v1/admin/reports/:id/resolve   { action: "dismiss"|"remove"|"lock", note? }
+ *    GET  /api/v1/admin/invites
+ *    POST /api/v1/admin/invites               { count?, note? }
+ *    GET  /api/v1/admin/audit
  *
  * 生产不变量：
- * - 绝不保存统一认证密码；不持久化明文邮箱/邀请码；对外仅显示匿名号与角色标签；
- * - 生产模式禁用 POST /auth/invite/reset；所有写接口强制鉴权 + 限流 + 原子持久化。
+ * - 绝不保存统一认证密码；不持久化明文邮箱/明文邀请码；对外仅显示匿名号与角色标签；
+ * - 生产模式禁用 POST /auth/invite/reset；未配置 ADMIN_TOKEN 时管理接口默认关闭（503）。
  */
 import http from "node:http";
-import { randomUUID, randomInt, createHash } from "node:crypto";
+import { randomUUID, randomInt, randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { readFile, stat, writeFile, rename, mkdir } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { getSmtpConfig, sendSmtpMail } from "./smtp.mjs";
 
-export const VERSION = "0.11.0";
+export const VERSION = "0.12.0";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WEB_ROOT = process.env.WEB_ROOT || path.join(__dirname, "..", "build", "web");
@@ -80,6 +60,7 @@ const VALID_AUDIENCES = new Set(["all", "undergrad", "grad", "faculty", "alumni"
 const VALID_LEVELS = new Set(["undergrad", "grad", "both"]);
 const VALID_HERITAGE_CATS = new Set(["notes", "review", "lab", "guide", "repo"]);
 const VALID_REPORT_TYPES = new Set(["topic", "post", "course_review", "heritage"]);
+const VALID_RESOLVE_ACTIONS = new Set(["dismiss", "remove", "lock"]);
 
 const SEED_CATEGORIES = [
   { id: 1, name: "校园生活", slug: "campus-life", description: "食堂、宿舍、图书馆与那些说不完的成理日常", color: "#B42318", topic_count: 42 },
@@ -121,168 +102,24 @@ const SEED_NOTIFICATIONS = [
   { id: 303, notification_type: 7, topic_id: 0, data: { display_username: "系统", original_post_excerpt: "欢迎来到成理校内论坛，请先阅读社区规则与隐私政策。" }, created_at: "2026-12-24T09:00:00Z", read: false },
 ];
 
-// 初始示例课程（不虚构真实任课教师姓名，真实教师词条由本校师生实名准入后共建）
 const SEED_COURSES = [
-  {
-    id: 1,
-    name: "普通地质学",
-    teacher: "教学组（示例 · 欢迎补充任课教师）",
-    college: "地球与行星科学学院",
-    level: "undergrad",
-    credits: 3.5,
-    schedule_hint: "周一 1-2 节 / 周三 3-4 节",
-    created_at: "2026-12-24T08:00:00Z",
-    created_by: "系统示例",
-  },
-  {
-    id: 2,
-    name: "数据结构与算法",
-    teacher: "教学组（示例 · 欢迎补充任课教师）",
-    college: "计算机与网络安全学院",
-    level: "undergrad",
-    credits: 4.0,
-    schedule_hint: "周二 3-4 节 / 周四 5-6 节",
-    created_at: "2026-12-24T08:05:00Z",
-    created_by: "系统示例",
-  },
-  {
-    id: 3,
-    name: "矩阵分析与工程应用",
-    teacher: "研究生公共课（示例 · 欢迎补充任课教师）",
-    college: "数理学院",
-    level: "grad",
-    credits: 3.0,
-    schedule_hint: "周三 5-7 节",
-    created_at: "2026-12-24T08:10:00Z",
-    created_by: "系统示例",
-  },
-  {
-    id: 4,
-    name: "学术规范与论文写作",
-    teacher: "研究生公共课（示例 · 欢迎补充任课教师）",
-    college: "研究生院 / 各学院",
-    level: "both",
-    credits: 2.0,
-    schedule_hint: "周五 3-4 节",
-    created_at: "2026-12-24T08:15:00Z",
-    created_by: "系统示例",
-  },
+  { id: 1, name: "普通地质学", teacher: "教学组（示例 · 欢迎补充任课教师）", college: "地球与行星科学学院", level: "undergrad", credits: 3.5, schedule_hint: "周一 1-2 节 / 周三 3-4 节", created_at: "2026-12-24T08:00:00Z", created_by: "系统示例" },
+  { id: 2, name: "数据结构与算法", teacher: "教学组（示例 · 欢迎补充任课教师）", college: "计算机与网络安全学院", level: "undergrad", credits: 4.0, schedule_hint: "周二 3-4 节 / 周四 5-6 节", created_at: "2026-12-24T08:05:00Z", created_by: "系统示例" },
+  { id: 3, name: "矩阵分析与工程应用", teacher: "研究生公共课（示例 · 欢迎补充任课教师）", college: "数理学院", level: "grad", credits: 3.0, schedule_hint: "周三 5-7 节", created_at: "2026-12-24T08:10:00Z", created_by: "系统示例" },
+  { id: 4, name: "学术规范与论文写作", teacher: "研究生公共课（示例 · 欢迎补充任课教师）", college: "研究生院 / 各学院", level: "both", credits: 2.0, schedule_hint: "周五 3-4 节", created_at: "2026-12-24T08:15:00Z", created_by: "系统示例" },
 ];
 
 const SEED_COURSE_REVIEWS = {
-  1: [
-    {
-      id: 501,
-      course_id: 1,
-      username: "地质锤-1024",
-      author_role: "undergrad",
-      semester: "2026 秋",
-      overall: 5,
-      clarity: 5,
-      grading: 4,
-      workload: 3,
-      comment: "示例评价：野外实习和标本观察非常直观，建议把三大岩特征和地质年代表整理成思维导图，期末复习会轻松很多。",
-      created_at: "2026-12-24T12:00:00Z",
-    },
-  ],
-  2: [
-    {
-      id: 502,
-      course_id: 2,
-      username: "砚湖-2087",
-      author_role: "undergrad",
-      semester: "2026 秋",
-      overall: 5,
-      clarity: 4,
-      grading: 4,
-      workload: 4,
-      comment: "示例评价：实验课代码量不小，但认真自己写一遍链表、二叉树和图论后，对后面考研 408 和秋招面试帮助极大。",
-      created_at: "2026-12-24T14:30:00Z",
-    },
-  ],
-  3: [
-    {
-      id: 503,
-      course_id: 3,
-      username: "砚湖-5510",
-      author_role: "grad",
-      semester: "2026 秋",
-      overall: 4,
-      clarity: 4,
-      grading: 4,
-      workload: 3,
-      comment: "示例评价：研一核心数学课，奇异值分解和矩阵求导在科研和论文里经常用到，建议平时多做课后证明题。",
-      created_at: "2026-12-25T09:00:00Z",
-    },
-  ],
+  1: [{ id: 501, course_id: 1, username: "地质锤-1024", author_role: "undergrad", semester: "2026 秋", overall: 5, clarity: 5, grading: 4, workload: 3, comment: "示例评价：野外实习和标本观察非常直观，建议把三大岩特征和地质年代表整理成思维导图，期末复习会轻松很多。", created_at: "2026-12-24T12:00:00Z" }],
+  2: [{ id: 502, course_id: 2, username: "砚湖-2087", author_role: "undergrad", semester: "2026 秋", overall: 5, clarity: 4, grading: 4, workload: 4, comment: "示例评价：实验课代码量不小，但认真自己写一遍链表、二叉树和图论后，对后面考研 408 和秋招面试帮助极大。", created_at: "2026-12-24T14:30:00Z" }],
+  3: [{ id: 503, course_id: 3, username: "砚湖-5510", author_role: "grad", semester: "2026 秋", overall: 4, clarity: 4, grading: 4, workload: 3, comment: "示例评价：研一核心数学课，奇异值分解和矩阵求导在科研和论文里经常用到，建议平时多做课后证明题。", created_at: "2026-12-25T09:00:00Z" }],
 };
 
-// 成理传承初始开源/原创指南（仅原创总结与合规开源索引，不存盗版教材与涉密试卷）
 const SEED_HERITAGE = [
-  {
-    id: 701,
-    title: "成理传承 · 共建公约与开源许可说明（必读）",
-    category: "guide",
-    level: "both",
-    college: "全校通用",
-    course_id: null,
-    summary: "如何合规贡献课程笔记、实验避坑、复习提纲与开源学习仓库链接，让成理学习经验一届届传承下去。",
-    content: "欢迎共建「成理传承」！为保证资料库长期安全运行，投稿请遵循以下三条原则：\n\n1. 鼓励分享：本人原创课程笔记、思维导图、复习知识点提纲、实验/大创避坑指南、开源模板（如 LaTeX 论文/实验报告模板）及合规 GitHub/Gitee 仓库链接。\n2. 严禁上传：未经授权的出版教材整本扫描件、未公开的涉密考卷/标准答案、以及任何含他人姓名/学号/联系方式的隐私文件。\n3. 许可与下架：默认推荐采用 CC BY-NC-SA 4.0 或 MIT 协议署名共享；如发现侵权内容，点击条目上的「举报 / 侵权下架」即可快速处理。",
-    repo_url: "https://github.com/determine123/cdut-forum",
-    license: "CC BY-NC-SA 4.0",
-    author: "系统示例",
-    author_role: "alumni",
-    stars: 24,
-    created_at: "2026-12-24T09:00:00Z",
-  },
-  {
-    id: 702,
-    title: "普通地质学 · 岩石与矿物标本速记提纲",
-    category: "review",
-    level: "undergrad",
-    college: "地球与行星科学学院",
-    course_id: 1,
-    summary: "整理火成岩、沉积岩、变质岩核心结构构造与手标本肉眼识别口诀，适合考前与野外实习速查。",
-    content: "一、三大岩肉眼快速区分思路：\n- 岩浆岩（火成岩）：看结晶程度与色率（花岗岩肉红/灰白粒状，玄武岩暗色致密常带气孔）。\n- 沉积岩：重点找层理构造、碎屑颗粒感与化石（砂岩触感粗糙，灰岩滴稀盐酸剧烈起泡）。\n- 变质岩：重点看定向排列的片理/片麻理构造（片岩丝绢光泽明显，大理岩重结晶糖粒状）。\n\n二、复习建议：结合课堂实习箱自己拍一组「手标本 + 关键特征标签」卡片，比死背文字快一倍。",
-    repo_url: "",
-    license: "CC BY-NC-SA 4.0",
-    author: "地质锤-1024",
-    author_role: "undergrad",
-    stars: 19,
-    created_at: "2026-12-24T15:20:00Z",
-  },
-  {
-    id: 703,
-    title: "数据结构上机实验与 408 衔接避坑清单",
-    category: "lab",
-    level: "undergrad",
-    college: "计算机与网络安全学院",
-    course_id: 2,
-    summary: "梳理指针越界、树递归边界、Dijkstra 堆优化与时间复杂度分析常见失分点。",
-    content: "1. 链表题先画草图并善用虚拟头结点（dummy head），能省掉一半空指针判断。\n2. 二叉树遍历务必同时掌握递归与非递归栈写法；层序遍历直接用队列。\n3. 排序算法不仅要会写快排/归并，还要背熟各自的时间/空间复杂度与稳定性（选择题高频）。\n4. 图论实验注意区分邻接矩阵（稠密图）与邻接表（稀疏图），避免内存超限。",
-    repo_url: "",
-    license: "MIT",
-    author: "砚湖-2087",
-    author_role: "undergrad",
-    stars: 16,
-    created_at: "2026-12-24T17:10:00Z",
-  },
-  {
-    id: 704,
-    title: "研一新生学术工具链：文献管理、LaTeX 排版与开题准备",
-    category: "guide",
-    level: "grad",
-    college: "全校研究生通用",
-    course_id: 4,
-    summary: "从 Zotero 文献库搭建、校内图书馆数据库检索到组会汇报与开题报告结构模板。",
-    content: "一、文献检索与管理：\n- 优先通过学校图书馆校外访问通道使用 Web of Science / CNKI / IEEE / ScienceDirect。\n- 推荐 Zotero 搭配 PDF 批注与 BibTeX 导出，按「精读 / 泛读 / 写综述引用」分目录。\n\n二、组会与开题：\n- 每次汇报讲清 3 件事：要解决什么问题 → 现有方法的局限 → 本周实验进展与下周计划。\n- 提前一学期关注学院开题与盲审格式规范，尽早用规范模板写作，避免临交稿返工。",
-    repo_url: "",
-    license: "CC BY-NC-SA 4.0",
-    author: "砚湖-5510",
-    author_role: "grad",
-    stars: 21,
-    created_at: "2026-12-25T10:15:00Z",
-  },
+  { id: 701, title: "成理传承 · 共建公约与开源许可说明（必读）", category: "guide", level: "both", college: "全校通用", course_id: null, summary: "如何合规贡献课程笔记、实验避坑、复习提纲与开源学习仓库链接，让成理学习经验一届届传承下去。", content: "欢迎共建「成理传承」！为保证资料库长期安全运行，投稿请遵循以下三条原则：\n\n1. 鼓励分享：本人原创课程笔记、思维导图、复习知识点提纲、实验/大创避坑指南、开源模板（如 LaTeX 论文/实验报告模板）及合规 GitHub/Gitee 仓库链接。\n2. 严禁上传：未经授权的出版教材整本扫描件、未公开的涉密考卷/标准答案、以及任何含他人姓名/学号/联系方式的隐私文件。\n3. 许可与下架：默认推荐采用 CC BY-NC-SA 4.0 或 MIT 协议署名共享；如发现侵权内容，点击条目上的「举报 / 侵权下架」即可快速处理。", repo_url: "https://github.com/determine123/cdut-forum", license: "CC BY-NC-SA 4.0", author: "系统示例", author_role: "alumni", stars: 24, created_at: "2026-12-24T09:00:00Z" },
+  { id: 702, title: "普通地质学 · 岩石与矿物标本速记提纲", category: "review", level: "undergrad", college: "地球与行星科学学院", course_id: 1, summary: "整理火成岩、沉积岩、变质岩核心结构构造与手标本肉眼识别口诀，适合考前与野外实习速查。", content: "一、三大岩肉眼快速区分思路：\n- 岩浆岩（火成岩）：看结晶程度与色率（花岗岩肉红/灰白粒状，玄武岩暗色致密常带气孔）。\n- 沉积岩：重点找层理构造、碎屑颗粒感与化石（砂岩触感粗糙，灰岩滴稀盐酸剧烈起泡）。\n- 变质岩：重点看定向排列的片理/片麻理构造（片岩丝绢光泽明显，大理岩重结晶糖粒状）。\n\n二、复习建议：结合课堂实习箱自己拍一组「手标本 + 关键特征标签」卡片，比死背文字快一倍。", repo_url: "", license: "CC BY-NC-SA 4.0", author: "地质锤-1024", author_role: "undergrad", stars: 19, created_at: "2026-12-24T15:20:00Z" },
+  { id: 703, title: "数据结构上机实验与 408 衔接避坑清单", category: "lab", level: "undergrad", college: "计算机与网络安全学院", course_id: 2, summary: "梳理指针越界、树递归边界、Dijkstra 堆优化与时间复杂度分析常见失分点。", content: "1. 链表题先画草图并善用虚拟头结点（dummy head），能省掉一半空指针判断。\n2. 二叉树遍历务必同时掌握递归与非递归栈写法；层序遍历直接用队列。\n3. 排序算法不仅要会写快排/归并，还要背熟各自的时间/空间复杂度与稳定性（选择题高频）。\n4. 图论实验注意区分邻接矩阵（稠密图）与邻接表（稀疏图），避免内存超限。", repo_url: "", license: "MIT", author: "砚湖-2087", author_role: "undergrad", stars: 16, created_at: "2026-12-24T17:10:00Z" },
+  { id: 704, title: "研一新生学术工具链：文献管理、LaTeX 排版与开题准备", category: "guide", level: "grad", college: "全校研究生通用", course_id: 4, summary: "从 Zotero 文献库搭建、校内图书馆数据库检索到组会汇报与开题报告结构模板。", content: "一、文献检索与管理：\n- 优先通过学校图书馆校外访问通道使用 Web of Science / CNKI / IEEE / ScienceDirect。\n- 推荐 Zotero 搭配 PDF 批注与 BibTeX 导出，按「精读 / 泛读 / 写综述引用」分目录。\n\n二、组会与开题：\n- 每次汇报讲清 3 件事：要解决什么问题 → 现有方法的局限 → 本周实验进展与下周计划。\n- 提前一学期关注学院开题与盲审格式规范，尽早用规范模板写作，避免临交稿返工。", repo_url: "", license: "CC BY-NC-SA 4.0", author: "砚湖-5510", author_role: "grad", stars: 21, created_at: "2026-12-25T10:15:00Z" },
 ];
 
 const CAMPUS_DOMAINS = new Set(["stu.cdut.edu.cn", "cdut.edu.cn"]);
@@ -290,6 +127,13 @@ const ANON_PREFIXES = ["砚湖", "地质锤", "马门溪", "桐荫", "二仙桥"
 
 function sha256(s) {
   return createHash("sha256").update(String(s)).digest("hex");
+}
+
+function safeEqual(a, b) {
+  const ba = Buffer.from(String(a || ""), "utf8");
+  const bb = Buffer.from(String(b || ""), "utf8");
+  if (!ba.length || ba.length !== bb.length) return false;
+  return timingSafeEqual(ba, bb);
 }
 
 function campusEmail(email) {
@@ -352,14 +196,7 @@ function summarizeCourse(course, reviews) {
   const list = Array.isArray(reviews) ? reviews : [];
   const count = list.length;
   if (!count) {
-    return {
-      ...course,
-      review_count: 0,
-      avg_overall: 0,
-      avg_clarity: 0,
-      avg_grading: 0,
-      avg_workload: 0,
-    };
+    return { ...course, review_count: 0, avg_overall: 0, avg_clarity: 0, avg_grading: 0, avg_workload: 0 };
   }
   const sum = list.reduce(
     (acc, r) => ({
@@ -413,19 +250,23 @@ async function readBody(req) {
 
 function getClientIp(req) {
   const xff = req.headers["x-forwarded-for"];
-  if (typeof xff === "string" && xff.trim()) {
-    return xff.split(",")[0].trim();
-  }
+  if (typeof xff === "string" && xff.trim()) return xff.split(",")[0].trim();
   return req.socket?.remoteAddress || "unknown";
 }
 
 function getToken(req) {
   const auth = req.headers.authorization;
-  if (typeof auth === "string" && auth.toLowerCase().startsWith("bearer ")) {
-    return auth.slice(7).trim();
-  }
+  if (typeof auth === "string" && auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
   const hdr = req.headers["x-session-token"];
   return typeof hdr === "string" ? hdr.trim() : "";
+}
+
+function getAdminToken(req) {
+  const hdr = req.headers["x-admin-token"];
+  if (typeof hdr === "string" && hdr.trim()) return hdr.trim();
+  const auth = req.headers.authorization;
+  if (typeof auth === "string" && auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  return "";
 }
 
 async function serveStatic(req, res, pathname, webRoot) {
@@ -475,10 +316,12 @@ function loadStore(dataFile) {
     courses: structuredClone(SEED_COURSES),
     courseReviews: structuredClone(SEED_COURSE_REVIEWS),
     heritage: structuredClone(SEED_HERITAGE),
-    heritageStars: {}, // String(heritageId) -> [anonymousName]
-    sessions: {}, // token -> { anonymousName, role, createdAt }
-    likes: {}, // String(postId) -> [anonymousName]
+    heritageStars: {},
+    sessions: {},
+    likes: {},
     reports: [],
+    dynamicInvites: [], // { id, hash, hint, note, used, created_at, used_at }
+    auditLogs: [], // { id, action, target_type, target_id, note, created_at }
     usedInviteHashes: [],
     nextTopicId: 107,
     nextPostId: 260,
@@ -487,6 +330,8 @@ function loadStore(dataFile) {
     nextReviewId: 520,
     nextHeritageId: 720,
     nextReportId: 1,
+    nextInviteId: 1,
+    nextAuditId: 1,
   });
 
   if (!dataFile) return fresh();
@@ -506,6 +351,8 @@ function loadStore(dataFile) {
       sessions: parsed.sessions && typeof parsed.sessions === "object" ? parsed.sessions : {},
       likes: parsed.likes && typeof parsed.likes === "object" ? parsed.likes : {},
       reports: Array.isArray(parsed.reports) ? parsed.reports : [],
+      dynamicInvites: Array.isArray(parsed.dynamicInvites) ? parsed.dynamicInvites : [],
+      auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       usedInviteHashes: Array.isArray(parsed.usedInviteHashes) ? parsed.usedInviteHashes : [],
       nextTopicId: Number(parsed.nextTopicId) || base.nextTopicId,
       nextPostId: Number(parsed.nextPostId) || base.nextPostId,
@@ -514,6 +361,8 @@ function loadStore(dataFile) {
       nextReviewId: Number(parsed.nextReviewId) || base.nextReviewId,
       nextHeritageId: Number(parsed.nextHeritageId) || base.nextHeritageId,
       nextReportId: Number(parsed.nextReportId) || base.nextReportId,
+      nextInviteId: Number(parsed.nextInviteId) || base.nextInviteId,
+      nextAuditId: Number(parsed.nextAuditId) || base.nextAuditId,
     };
   } catch (err) {
     if (err && err.code !== "ENOENT") {
@@ -534,6 +383,9 @@ export function createApp(options = {}) {
     ? options.rateLimit
     : (process.env.DISABLE_RATE_LIMIT !== "1");
   const inviteCodes = parseInviteCodes(options.inviteCode ?? process.env.CDUT_INVITE_CODE);
+  const adminToken = String(options.adminToken !== undefined ? options.adminToken : (process.env.ADMIN_TOKEN || "")).trim();
+  const smtpConfig = options.smtp !== undefined ? options.smtp : getSmtpConfig(process.env);
+  const mailSender = options.sendMail || (smtpConfig ? (msg) => sendSmtpMail(smtpConfig, msg) : null);
 
   const store = loadStore(dataFile);
   const usedInviteHashes = new Set(store.usedInviteHashes);
@@ -598,12 +450,111 @@ export function createApp(options = {}) {
     return session;
   }
 
+  function requireAdmin(req, res) {
+    if (!adminToken) {
+      sendJson(res, 503, { error: "未配置管理员令牌（ADMIN_TOKEN），管理后台已关闭" });
+      return false;
+    }
+    const provided = getAdminToken(req);
+    if (!safeEqual(provided, adminToken)) {
+      if (!checkRate(`admin_fail:${getClientIp(req)}`, 10, 60_000)) {
+        sendJson(res, 429, { error: "管理员验证失败次数过多，请稍后再试" });
+        return false;
+      }
+      sendJson(res, 401, { error: "管理员令牌无效" });
+      return false;
+    }
+    return true;
+  }
+
+  function recordAudit(action, targetType, targetId, note) {
+    store.auditLogs.unshift({
+      id: store.nextAuditId++,
+      action,
+      target_type: targetType,
+      target_id: targetId,
+      note: String(note || "").slice(0, 200),
+      created_at: new Date().toISOString(),
+    });
+    if (store.auditLogs.length > 200) store.auditLogs.length = 200;
+  }
+
   function findPostLocation(postId) {
     for (const [tid, list] of Object.entries(store.posts)) {
       const idx = list.findIndex((p) => p.id === postId);
-      if (idx !== -1) return { topicId: Number(tid), post: list[idx] };
+      if (idx !== -1) return { topicId: Number(tid), idx, post: list[idx] };
     }
     return null;
+  }
+
+  function previewReportTarget(report) {
+    const id = report.target_id;
+    if (report.target_type === "topic") {
+      const t = store.topics.find((x) => x.id === id);
+      return t ? `话题 #${id}《${t.title}》（${t.closed ? "已锁定" : "正常"}）` : `话题 #${id}（已移除）`;
+    }
+    if (report.target_type === "post") {
+      const loc = findPostLocation(id);
+      return loc ? `楼层 #${loc.post.post_number}（话题 #${loc.topicId}）：${makeExcerpt(loc.post.cooked)}` : `楼层 #${id}（已移除）`;
+    }
+    if (report.target_type === "course_review") {
+      for (const [cid, list] of Object.entries(store.courseReviews)) {
+        const rev = list.find((x) => x.id === id);
+        if (rev) {
+          const c = store.courses.find((x) => x.id === Number(cid));
+          return `评课《${c ? c.name : cid}》：${makeExcerpt(rev.comment)}`;
+        }
+      }
+      return `课程评价 #${id}（已移除）`;
+    }
+    if (report.target_type === "heritage") {
+      const h = store.heritage.find((x) => x.id === id);
+      return h ? `成理传承《${h.title}》` : `传承资料 #${id}（已移除）`;
+    }
+    return `${report.target_type} #${id}`;
+  }
+
+  function removeTarget(targetType, targetId) {
+    if (targetType === "topic") {
+      const idx = store.topics.findIndex((x) => x.id === targetId);
+      if (idx !== -1) {
+        const [removed] = store.topics.splice(idx, 1);
+        delete store.posts[targetId];
+        const cat = store.categories.find((c) => c.id === removed.category_id);
+        if (cat && cat.topic_count > 0) cat.topic_count--;
+        return true;
+      }
+      return false;
+    }
+    if (targetType === "post") {
+      const loc = findPostLocation(targetId);
+      if (!loc) return false;
+      store.posts[loc.topicId].splice(loc.idx, 1);
+      delete store.likes[String(targetId)];
+      const topic = store.topics.find((t) => t.id === loc.topicId);
+      if (topic && topic.reply_count > 0) topic.reply_count--;
+      return true;
+    }
+    if (targetType === "course_review") {
+      for (const list of Object.values(store.courseReviews)) {
+        const idx = list.findIndex((x) => x.id === targetId);
+        if (idx !== -1) {
+          list.splice(idx, 1);
+          return true;
+        }
+      }
+      return false;
+    }
+    if (targetType === "heritage") {
+      const idx = store.heritage.findIndex((x) => x.id === targetId);
+      if (idx !== -1) {
+        store.heritage.splice(idx, 1);
+        delete store.heritageStars[String(targetId)];
+        return true;
+      }
+      return false;
+    }
+    return false;
   }
 
   const routes = [];
@@ -617,7 +568,7 @@ export function createApp(options = {}) {
         service: "cdut-forum-local",
         version: VERSION,
         persistence: Boolean(dataFile),
-        auth: { emailCode: true, invite: true, sso: false },
+        auth: { emailCode: true, smtp: Boolean(mailSender), invite: true, sso: false },
         features: {
           createTopic: true,
           reply: true,
@@ -626,6 +577,7 @@ export function createApp(options = {}) {
           courses: true,
           heritage: true,
           roles: true,
+          admin: Boolean(adminToken),
         },
         counts: {
           categories: store.categories.length,
@@ -802,8 +754,34 @@ export function createApp(options = {}) {
         expiresAt: Date.now() + 10 * 60_000,
         lastSentAt: Date.now(),
       });
+
+      if (mailSender) {
+        try {
+          await mailSender({
+            to: email,
+            subject: "成理校内论坛 · 校园邮箱登录验证码",
+            text: [
+              "你好，成理人：",
+              "",
+              `你的成理校内论坛一次性登录验证码为：${code}`,
+              "有效期 10 分钟，请勿转发给他人。",
+              "",
+              "说明：本论坛不保存你的统一身份认证密码，验证通过后对外仅显示随机匿名号。",
+              "如非本人操作，请直接忽略此邮件。",
+            ].join("\n"),
+          });
+          console.log(`[auth] 验证码邮件已通过 SMTP 发送（目标哈希前缀 ${emailKey.slice(0, 8)}）`);
+          return sendJson(res, 200, { ok: true, sent: true, delivery: "smtp", expiresInSeconds: 600 });
+        } catch (err) {
+          pendingCodes.delete(emailKey);
+          console.error("[auth] SMTP 发信失败:", err.message);
+          return sendJson(res, 502, { error: "验证码邮件发送失败，请稍后再试或联系管理员" });
+        }
+      }
+
+      // 未配置 SMTP 时走服务端日志联调模式
       console.log(`[auth] 验证码已生成 for ${email}: ${code} (10 分钟内有效)`);
-      sendJson(res, 200, { ok: true, sent: true, expiresInSeconds: 600 });
+      sendJson(res, 200, { ok: true, sent: true, delivery: "log", expiresInSeconds: 600 });
     },
   });
 
@@ -840,9 +818,7 @@ export function createApp(options = {}) {
     method: "POST",
     pattern: /^\/auth\/invite\/reset$/,
     handler: async (_req, res) => {
-      if (!allowDevReset) {
-        return sendJson(res, 403, { error: "disabled in production" });
-      }
+      if (!allowDevReset) return sendJson(res, 403, { error: "disabled in production" });
       usedInviteHashes.clear();
       await persist();
       sendJson(res, 200, { ok: true, reset: true });
@@ -858,10 +834,22 @@ export function createApp(options = {}) {
       }
       const body = await readBody(req);
       const code = String(body.code || "").trim();
-      if (!inviteCodes.has(code)) return sendJson(res, 401, { error: "邀请码无效或已过期" });
       const codeHash = sha256(code);
-      if (usedInviteHashes.has(codeHash)) return sendJson(res, 409, { error: "邀请码已被使用" });
-      usedInviteHashes.add(codeHash);
+
+      const isStatic = inviteCodes.has(code);
+      const dyn = store.dynamicInvites.find((inv) => inv.hash === codeHash);
+      if (!isStatic && !dyn) {
+        return sendJson(res, 401, { error: "邀请码无效或已过期" });
+      }
+      if ((isStatic && usedInviteHashes.has(codeHash)) || (dyn && dyn.used)) {
+        return sendJson(res, 409, { error: "邀请码已被使用" });
+      }
+      if (isStatic) usedInviteHashes.add(codeHash);
+      if (dyn) {
+        dyn.used = true;
+        dyn.used_at = new Date().toISOString();
+      }
+
       const token = randomUUID();
       const anonymousName = makeAnonName();
       const reqRole = String(body.role || "").trim();
@@ -872,7 +860,7 @@ export function createApp(options = {}) {
     },
   });
 
-  // ── 社区发帖 / 回帖 / 点赞 / 举报 ────────────────────────
+  // ── 社区写接口 ───────────────────────────────────────────
 
   routes.push({
     method: "POST",
@@ -891,17 +879,10 @@ export function createApp(options = {}) {
       const audience = VALID_AUDIENCES.has(audienceRaw) ? audienceRaw : "all";
       const cat = store.categories.find((c) => c.id === categoryId);
       if (!cat) return sendJson(res, 400, { error: "请选择有效的版块" });
-      if (title.length < 3 || title.length > 120) {
-        return sendJson(res, 400, { error: "标题长度需在 3 到 120 字之间" });
-      }
-      if (raw.length < 2 || raw.length > 5000) {
-        return sendJson(res, 400, { error: "正文长度需在 2 到 5000 字之间" });
-      }
+      if (title.length < 3 || title.length > 120) return sendJson(res, 400, { error: "标题长度需在 3 到 120 字之间" });
+      if (raw.length < 2 || raw.length > 5000) return sendJson(res, 400, { error: "正文长度需在 2 到 5000 字之间" });
       const tags = Array.isArray(body.tags)
-        ? body.tags
-            .map((t) => String(t || "").trim())
-            .filter((t) => t.length > 0 && t.length <= 16)
-            .slice(0, 5)
+        ? body.tags.map((t) => String(t || "").trim()).filter((t) => t.length > 0 && t.length <= 16).slice(0, 5)
         : [];
 
       const now = new Date().toISOString();
@@ -958,9 +939,7 @@ export function createApp(options = {}) {
 
       const body = await readBody(req);
       const raw = String(body.raw || "").trim();
-      if (raw.length < 1 || raw.length > 5000) {
-        return sendJson(res, 400, { error: "回复内容需在 1 到 5000 字之间" });
-      }
+      if (raw.length < 1 || raw.length > 5000) return sendJson(res, 400, { error: "回复内容需在 1 到 5000 字之间" });
 
       const list = store.posts[topicId] || (store.posts[topicId] = []);
       const postNumber = list.length ? list[list.length - 1].post_number + 1 : 1;
@@ -1031,9 +1010,7 @@ export function createApp(options = {}) {
       }
       if (loc.post.post_number === 1) {
         const topic = store.topics.find((t) => t.id === loc.topicId);
-        if (topic) {
-          topic.like_count = Math.max(0, (topic.like_count || 0) + (liked ? 1 : -1));
-        }
+        if (topic) topic.like_count = Math.max(0, (topic.like_count || 0) + (liked ? 1 : -1));
       }
       await persist();
       sendJson(res, 200, { ok: true, post_id: postId, liked, like_count: loc.post.like_count });
@@ -1053,15 +1030,9 @@ export function createApp(options = {}) {
       const targetType = String(body.target_type || "").trim();
       const targetId = Number(body.target_id);
       const reason = String(body.reason || "").trim();
-      if (!VALID_REPORT_TYPES.has(targetType)) {
-        return sendJson(res, 400, { error: "无效的举报对象类型" });
-      }
-      if (!Number.isInteger(targetId) || targetId <= 0) {
-        return sendJson(res, 400, { error: "无效的举报对象 ID" });
-      }
-      if (reason.length < 2 || reason.length > 300) {
-        return sendJson(res, 400, { error: "请填写 2 到 300 字的举报或申诉说明" });
-      }
+      if (!VALID_REPORT_TYPES.has(targetType)) return sendJson(res, 400, { error: "无效的举报对象类型" });
+      if (!Number.isInteger(targetId) || targetId <= 0) return sendJson(res, 400, { error: "无效的举报对象 ID" });
+      if (reason.length < 2 || reason.length > 300) return sendJson(res, 400, { error: "请填写 2 到 300 字的举报或申诉说明" });
       const report = {
         id: store.nextReportId++,
         target_type: targetType,
@@ -1069,6 +1040,7 @@ export function createApp(options = {}) {
         reason,
         reporter: session.anonymousName,
         reporter_role: session.role,
+        status: "open",
         created_at: new Date().toISOString(),
       };
       store.reports.push(report);
@@ -1077,7 +1049,7 @@ export function createApp(options = {}) {
     },
   });
 
-  // ── 课程与教师评价（选课指南）────────────────────────────
+  // ── 课程与教师评价 ───────────────────────────────────────
 
   routes.push({
     method: "GET",
@@ -1092,11 +1064,7 @@ export function createApp(options = {}) {
           if (level && level !== "all" && c.level !== level && c.level !== "both") return false;
           if (college && !String(c.college || "").toLowerCase().includes(college)) return false;
           if (!q) return true;
-          return (
-            c.name.toLowerCase().includes(q) ||
-            c.teacher.toLowerCase().includes(q) ||
-            (c.college || "").toLowerCase().includes(q)
-          );
+          return c.name.toLowerCase().includes(q) || c.teacher.toLowerCase().includes(q) || (c.college || "").toLowerCase().includes(q);
         })
         .map((c) => summarizeCourse(c, store.courseReviews[c.id]))
         .sort((a, b) => (b.review_count - a.review_count) || (b.avg_overall - a.avg_overall));
@@ -1111,16 +1079,9 @@ export function createApp(options = {}) {
       const id = Number(m[1]);
       const course = store.courses.find((c) => c.id === id);
       if (!course) return sendJson(res, 404, { error: "课程不存在" });
-      const reviews = [...(store.courseReviews[id] || [])].sort(
-        (a, b) => new Date(b.created_at) - new Date(a.created_at),
-      );
+      const reviews = [...(store.courseReviews[id] || [])].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
       const heritage = store.heritage.filter((h) => h.course_id === id);
-      sendJson(res, 200, {
-        ok: true,
-        course: summarizeCourse(course, reviews),
-        reviews,
-        heritage,
-      });
+      sendJson(res, 200, { ok: true, course: summarizeCourse(course, reviews), reviews, heritage });
     },
   });
 
@@ -1130,9 +1091,7 @@ export function createApp(options = {}) {
     handler: async (req, res) => {
       const session = requireSession(req, res);
       if (!session) return;
-      if (!checkRate(`write:${session.token}`, 10, 60_000)) {
-        return sendJson(res, 429, { error: "操作过于频繁，请稍后再试" });
-      }
+      if (!checkRate(`write:${session.token}`, 10, 60_000)) return sendJson(res, 429, { error: "操作过于频繁，请稍后再试" });
       const body = await readBody(req);
       const name = String(body.name || "").trim();
       const teacher = String(body.teacher || "").trim();
@@ -1141,12 +1100,8 @@ export function createApp(options = {}) {
       const credits = Number(body.credits);
       const scheduleHint = String(body.schedule_hint || "").trim().slice(0, 80);
 
-      if (name.length < 2 || name.length > 60) {
-        return sendJson(res, 400, { error: "课程名称需在 2 到 60 字之间" });
-      }
-      if (teacher.length < 1 || teacher.length > 40) {
-        return sendJson(res, 400, { error: "请填写任课教师或教学组名称（1-40 字）" });
-      }
+      if (name.length < 2 || name.length > 60) return sendJson(res, 400, { error: "课程名称需在 2 到 60 字之间" });
+      if (teacher.length < 1 || teacher.length > 40) return sendJson(res, 400, { error: "请填写任课教师或教学组名称（1-40 字）" });
       const course = {
         id: store.nextCourseId++,
         name,
@@ -1171,9 +1126,7 @@ export function createApp(options = {}) {
     handler: async (req, res, m) => {
       const session = requireSession(req, res);
       if (!session) return;
-      if (!checkRate(`write:${session.token}`, 10, 60_000)) {
-        return sendJson(res, 429, { error: "提交过于频繁，请稍后再试" });
-      }
+      if (!checkRate(`write:${session.token}`, 10, 60_000)) return sendJson(res, 429, { error: "提交过于频繁，请稍后再试" });
       const courseId = Number(m[1]);
       const course = store.courses.find((c) => c.id === courseId);
       if (!course) return sendJson(res, 404, { error: "课程不存在" });
@@ -1214,7 +1167,7 @@ export function createApp(options = {}) {
     },
   });
 
-  // ── 成理传承（学习资料与经验共享库）──────────────────────
+  // ── 成理传承 ─────────────────────────────────────────────
 
   routes.push({
     method: "GET",
@@ -1233,12 +1186,7 @@ export function createApp(options = {}) {
           if (level && level !== "all" && item.level !== level && item.level !== "both") return false;
           if (courseId > 0 && item.course_id !== courseId) return false;
           if (!q) return true;
-          return (
-            item.title.toLowerCase().includes(q) ||
-            (item.summary || "").toLowerCase().includes(q) ||
-            (item.college || "").toLowerCase().includes(q) ||
-            (item.content || "").toLowerCase().includes(q)
-          );
+          return item.title.toLowerCase().includes(q) || (item.summary || "").toLowerCase().includes(q) || (item.college || "").toLowerCase().includes(q) || (item.content || "").toLowerCase().includes(q);
         })
         .sort((a, b) => (b.stars - a.stars) || (new Date(b.created_at) - new Date(a.created_at)))
         .map((item) => {
@@ -1256,9 +1204,7 @@ export function createApp(options = {}) {
     handler: async (req, res) => {
       const session = requireSession(req, res);
       if (!session) return;
-      if (!checkRate(`write:${session.token}`, 10, 60_000)) {
-        return sendJson(res, 429, { error: "投稿过于频繁，请稍后再试" });
-      }
+      if (!checkRate(`write:${session.token}`, 10, 60_000)) return sendJson(res, 429, { error: "投稿过于频繁，请稍后再试" });
       const body = await readBody(req);
       const title = String(body.title || "").trim();
       const category = VALID_HERITAGE_CATS.has(body.category) ? body.category : "notes";
@@ -1271,15 +1217,9 @@ export function createApp(options = {}) {
       const repoUrl = String(body.repo_url || "").trim();
       const license = String(body.license || "CC BY-NC-SA 4.0").trim().slice(0, 32);
 
-      if (title.length < 3 || title.length > 100) {
-        return sendJson(res, 400, { error: "标题需在 3 到 100 字之间" });
-      }
-      if (content.length < 10 || content.length > 8000) {
-        return sendJson(res, 400, { error: "传承正文需在 10 到 8000 字之间" });
-      }
-      if (!isSafeHttpsUrl(repoUrl)) {
-        return sendJson(res, 400, { error: "开源仓库或外链必须以 https:// 开头" });
-      }
+      if (title.length < 3 || title.length > 100) return sendJson(res, 400, { error: "标题需在 3 到 100 字之间" });
+      if (content.length < 10 || content.length > 8000) return sendJson(res, 400, { error: "传承正文需在 10 到 8000 字之间" });
+      if (!isSafeHttpsUrl(repoUrl)) return sendJson(res, 400, { error: "开源仓库或外链必须以 https:// 开头" });
 
       const item = {
         id: store.nextHeritageId++,
@@ -1309,9 +1249,7 @@ export function createApp(options = {}) {
     handler: async (req, res, m) => {
       const session = requireSession(req, res);
       if (!session) return;
-      if (!checkRate(`act:${session.token}`, 30, 60_000)) {
-        return sendJson(res, 429, { error: "操作过于频繁，请稍后再试" });
-      }
+      if (!checkRate(`act:${session.token}`, 30, 60_000)) return sendJson(res, 429, { error: "操作过于频繁，请稍后再试" });
       const id = Number(m[1]);
       const item = store.heritage.find((h) => h.id === id);
       if (!item) return sendJson(res, 404, { error: "资料条目不存在" });
@@ -1334,6 +1272,151 @@ export function createApp(options = {}) {
     },
   });
 
+  // ── 轻量审核与管理后台（ADMIN_TOKEN 保护）────────────────
+
+  routes.push({
+    method: "GET",
+    pattern: /^\/api\/v1\/admin\/overview$/,
+    handler: (req, res) => {
+      if (!requireAdmin(req, res)) return;
+      const postCount = Object.values(store.posts).reduce((sum, list) => sum + list.length, 0);
+      const reviewCount = Object.values(store.courseReviews).reduce((sum, list) => sum + list.length, 0);
+      const reportsOpen = store.reports.filter((r) => (r.status || "open") === "open").length;
+      const activeDyn = store.dynamicInvites.filter((i) => !i.used).length;
+      const activeStatic = Array.from(inviteCodes).filter((c) => !usedInviteHashes.has(sha256(c))).length;
+      sendJson(res, 200, {
+        ok: true,
+        version: VERSION,
+        persistence: Boolean(dataFile),
+        smtpConfigured: Boolean(mailSender),
+        counts: {
+          topics: store.topics.length,
+          posts: postCount,
+          courses: store.courses.length,
+          reviews: reviewCount,
+          heritage: store.heritage.length,
+          sessions: Object.keys(store.sessions).length,
+          reportsOpen,
+          reportsTotal: store.reports.length,
+          activeInvites: activeDyn + activeStatic,
+          dynamicInvitesTotal: store.dynamicInvites.length,
+        },
+      });
+    },
+  });
+
+  routes.push({
+    method: "GET",
+    pattern: /^\/api\/v1\/admin\/reports$/,
+    handler: (req, res) => {
+      if (!requireAdmin(req, res)) return;
+      const url = new URL(req.url, "http://localhost");
+      const statusFilter = (url.searchParams.get("status") || "all").trim();
+      const reports = [...store.reports]
+        .filter((r) => statusFilter === "all" || (r.status || "open") === statusFilter)
+        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+        .map((r) => ({ ...r, status: r.status || "open", target_preview: previewReportTarget(r) }));
+      sendJson(res, 200, { ok: true, reports });
+    },
+  });
+
+  routes.push({
+    method: "POST",
+    pattern: /^\/api\/v1\/admin\/reports\/(\d+)\/resolve$/,
+    handler: async (req, res, m) => {
+      if (!requireAdmin(req, res)) return;
+      const id = Number(m[1]);
+      const report = store.reports.find((r) => r.id === id);
+      if (!report) return sendJson(res, 404, { error: "举报记录不存在" });
+
+      const body = await readBody(req);
+      const action = String(body.action || "").trim();
+      const note = String(body.note || "").trim().slice(0, 200);
+      if (!VALID_RESOLVE_ACTIONS.has(action)) {
+        return sendJson(res, 400, { error: "无效的处置动作（仅支持 dismiss / remove / lock）" });
+      }
+
+      let effected = false;
+      if (action === "remove") {
+        effected = removeTarget(report.target_type, report.target_id);
+        report.status = "resolved";
+      } else if (action === "lock") {
+        if (report.target_type !== "topic") {
+          return sendJson(res, 400, { error: "仅话题支持锁定操作" });
+        }
+        const topic = store.topics.find((t) => t.id === report.target_id);
+        if (topic) {
+          topic.closed = true;
+          effected = true;
+        }
+        report.status = "resolved";
+      } else {
+        report.status = "dismissed";
+        effected = true;
+      }
+
+      report.resolved_action = action;
+      report.resolved_note = note;
+      report.resolved_at = new Date().toISOString();
+      recordAudit(`report:${action}`, report.target_type, report.target_id, note || report.reason);
+      await persist();
+      sendJson(res, 200, { ok: true, report, effected });
+    },
+  });
+
+  routes.push({
+    method: "GET",
+    pattern: /^\/api\/v1\/admin\/invites$/,
+    handler: (req, res) => {
+      if (!requireAdmin(req, res)) return;
+      const invites = [...store.dynamicInvites]
+        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+        .map(({ hash: _hash, ...safe }) => safe);
+      sendJson(res, 200, { ok: true, invites });
+    },
+  });
+
+  routes.push({
+    method: "POST",
+    pattern: /^\/api\/v1\/admin\/invites$/,
+    handler: async (req, res) => {
+      if (!requireAdmin(req, res)) return;
+      const body = await readBody(req);
+      const count = Math.max(1, Math.min(20, Number(body.count) || 1));
+      const note = String(body.note || "").trim().slice(0, 80) || "管理员签发";
+      const created = [];
+      const now = new Date().toISOString();
+
+      for (let i = 0; i < count; i++) {
+        const plain = `CDUT-${randomBytes(4).toString("hex").toUpperCase()}`;
+        const entry = {
+          id: store.nextInviteId++,
+          hash: sha256(plain),
+          hint: `${plain.slice(0, 7)}****${plain.slice(-2)}`,
+          note,
+          used: false,
+          created_at: now,
+          used_at: null,
+        };
+        store.dynamicInvites.unshift(entry);
+        created.push({ id: entry.id, code: plain, hint: entry.hint, note: entry.note });
+      }
+
+      recordAudit("invite:issue", "invite", created[0].id, `签发 ${count} 个邀请码（${note}）`);
+      await persist();
+      sendJson(res, 201, { ok: true, created });
+    },
+  });
+
+  routes.push({
+    method: "GET",
+    pattern: /^\/api\/v1\/admin\/audit$/,
+    handler: (req, res) => {
+      if (!requireAdmin(req, res)) return;
+      sendJson(res, 200, { ok: true, logs: store.auditLogs.slice(0, 50) });
+    },
+  });
+
   return async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     for (const route of routes) {
@@ -1343,9 +1426,7 @@ export function createApp(options = {}) {
         try {
           return await route.handler(req, res, m);
         } catch (err) {
-          if (err && err.status === 413) {
-            return sendJson(res, 413, { error: "请求体过大" });
-          }
+          if (err && err.status === 413) return sendJson(res, 413, { error: "请求体过大" });
           console.error("[server]", err);
           return sendJson(res, 500, { error: "internal error" });
         }
@@ -1374,6 +1455,6 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 4190);
   const host = process.env.HOST || "127.0.0.1";
   http.createServer(createApp()).listen(port, host, () => {
-    console.log(`cdut-forum server v${VERSION} → http://${host}:${port} (web=${WEB_ROOT}, data=${process.env.DATA_FILE || "memory"})`);
+    console.log(`cdut-forum server v${VERSION} → http://${host}:${port} (web=${WEB_ROOT}, data=${process.env.DATA_FILE || "memory"}, smtp=${Boolean(getSmtpConfig())})`);
   });
 }

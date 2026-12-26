@@ -1,6 +1,6 @@
 # 后端 HTTP API 契约（网页端 / Android 端 / 小程序端共用）
 
-> 适用版本：`server/server.mjs` `v0.11.0`（与 Discourse 读接口同构，零依赖持久化版，含多角色身份、课程与教师评价、成理传承）。
+> 适用版本：`server/server.mjs` `v0.12.0`（与 Discourse 读接口同构，零依赖持久化版，含多角色身份、课程与教师评价、成理传承、原生 SMTP 发信与审核管理后台）。
 > 公网过渡地址：`http://43.167.191.196:8190`（后续绑定域名后切 `https://<SERVER_NAME>`）。
 
 ## 认证头约定
@@ -57,3 +57,14 @@
 | `GET` | `/api/v1/heritage` | `?q=&category=notes|review|lab|guide|repo&level=&course_id=` | `200 { ok: true, items: [...] }` |
 | `POST` | `/api/v1/heritage` | `{ title, category, level, college?, course_id?, summary?, content, repo_url?, license? }`（需登录，外链仅限 `https://`） | `201 { ok: true, item }` |
 | `POST` | `/api/v1/heritage/:id/star` | `{}`（需登录） | `200 { ok: true, id, starred, stars }` |
+
+## 5. 审核与管理后台（需 `X-Admin-Token` 与 `ADMIN_TOKEN` 环境变量）
+
+| 方法 | 路径 | 请求体 / 查询参数 | 响应 |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/admin/overview` | 无 | `200 { ok, version, persistence, smtpConfigured, counts }` |
+| `GET` | `/api/v1/admin/reports` | `?status=all|open|resolved|dismissed` | `200 { ok, reports: [...] }`（含目标内容预览） |
+| `POST` | `/api/v1/admin/reports/:id/resolve` | `{ action: "dismiss"|"remove"|"lock", note? }` | `200 { ok, report, effected }`（写入审计日志） |
+| `GET` | `/api/v1/admin/invites` | 无 | `200 { ok, invites: [...] }`（脱敏 hint 与核销状态） |
+| `POST` | `/api/v1/admin/invites` | `{ count?: 1..20, note? }` | `201 { ok, created: [{ id, code, hint, note }] }`（明文仅签发时返回一次） |
+| `GET` | `/api/v1/admin/audit` | 无 | `200 { ok, logs: [...] }`（最近 50 条审核/签发审计日志） |

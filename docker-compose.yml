@@ -17,6 +17,15 @@ services:
       DATA_FILE: /data/data.json
       # 过渡期邀请码（支持逗号分隔多个一次性邀请码）：请在 deploy/.env 中修改为非默认值
       CDUT_INVITE_CODE: "${CDUT_INVITE_CODE:-}"
+      # 审核与管理后台令牌（留空则关闭管理接口）
+      ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
+      # 可选：真实 SMTP 发信配置（全部填写后校园邮箱验证码自动走真邮件发送）
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-465}"
+      SMTP_SECURE: "${SMTP_SECURE:-true}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASS: "${SMTP_PASS:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
     ports:
       # 反代模式（推荐，配合 Caddy/Nginx）：保持 BIND_HOST=127.0.0.1
       # 无域名纯 IP:端口直连模式：在 deploy/.env 中设置 BIND_HOST=0.0.0.0
