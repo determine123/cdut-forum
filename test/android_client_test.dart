@@ -27,6 +27,33 @@ class Feed extends DemoBackend {
 }
 
 void main() {
+  test('未配置 SMTP 不提交邮箱，只有明确 SMTP 投递才提示已发信', () async {
+    var enabled = false;
+    var delivery = 'log';
+    var posts = 0;
+    final client = AccessClient(
+      baseUrl: 'https://example.org',
+      httpClient: MockClient((r) async {
+        if (r.url.path == '/api/v1/health') {
+          return http.Response('{"ok":true,"auth":{"smtp":$enabled}}', 200);
+        }
+        posts++;
+        return http.Response(
+          '{"ok":true,"sent":true,"delivery":"$delivery"}',
+          200,
+        );
+      }),
+    );
+    const email = 'demo@stu.cdut.edu.cn';
+    expect(await client.requestEmailCode(email), isFalse);
+    expect(posts, 0);
+    enabled = true;
+    expect(await client.requestEmailCode(email), isFalse);
+    delivery = 'smtp';
+    expect(await client.requestEmailCode(email), isTrue);
+    expect(posts, 2);
+  });
+
   test('恢复会话及主题，切换服务隔离，退出清除凭据', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();

@@ -45,10 +45,14 @@ class AccessClient {
   final http.Client _http;
   final Uri _base;
 
-  Future<void> requestEmailCode(String email) async {
+  Future<bool> requestEmailCode(String email) async {
     if (!isCampusEmail(email)) throw const AccessException('仅支持成都理工大学校园邮箱');
-    final json = await _post('/auth/email/request', {'email': email});
+    final health = await _request('/api/v1/health');
+    final auth = health['auth'];
+    if (auth is! Map || auth['smtp'] != true) return false;
+    final json = await _request('/auth/email/request', {'email': email});
     if (json['sent'] != true) throw const AccessException('未能发送验证码，请重试');
+    return json['delivery'] == 'smtp';
   }
 
   Future<AccessSession> verifyEmailCode({
@@ -56,7 +60,7 @@ class AccessClient {
     required String code,
   }) async {
     if (!isCampusEmail(email)) throw const AccessException('仅支持成都理工大学校园邮箱');
-    final json = await _post('/auth/email/verify', {
+    final json = await _request('/auth/email/verify', {
       'email': email,
       'code': code,
     });
@@ -64,26 +68,28 @@ class AccessClient {
   }
 
   Future<AccessSession> verifyInvite(String code) async {
-    final json = await _post('/auth/invite/verify', {'code': code});
+    final json = await _request('/auth/invite/verify', {'code': code});
     return _session(json);
   }
 
-  Future<Map<String, dynamic>> _post(
-    String path,
-    Map<String, String> body,
-  ) async {
+  Future<Map<String, dynamic>> _request(
+    String path, [
+    Map<String, String>? body,
+  ]) async {
     late http.Response response;
     try {
-      response = await _http
-          .post(
-            _base.resolve(path),
-            headers: const {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-            body: jsonEncode(body),
-          )
-          .timeout(timeout);
+      response = body == null
+          ? await _http.get(_base.resolve(path)).timeout(timeout)
+          : await _http
+                .post(
+                  _base.resolve(path),
+                  headers: const {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                  },
+                  body: jsonEncode(body),
+                )
+                .timeout(timeout);
     } on TimeoutException {
       throw const AccessException('连接超时，请稍后重试');
     } on http.ClientException {

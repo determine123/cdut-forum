@@ -8,6 +8,8 @@
 /// 重要：本应用不会、也不应要求用户输入砚湖易办 / 统一身份认证密码。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -43,10 +45,23 @@ class _LoginPageState extends State<LoginPage> {
   String? _inviteMessage;
   bool _sendingCode = false;
   bool _codeSent = false;
+  Timer? _timer;
+  int _seconds = 0;
+
+  void _cooldown() {
+    _timer?.cancel();
+    _seconds = 60;
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      setState(() => _seconds = (60 - timer.tick).clamp(0, 60));
+      if (_seconds == 0) timer.cancel();
+    });
+  }
+
   bool _submittingInvite = false;
 
   @override
   void dispose() {
+    _timer?.cancel();
     _emailController.dispose();
     _codeController.dispose();
     _inviteController.dispose();
@@ -68,12 +83,15 @@ class _LoginPageState extends State<LoginPage> {
     final client = widget.accessClient;
     if (client != null) {
       try {
-        await client.requestEmailCode(email);
+        final delivered = await client.requestEmailCode(email);
         if (!mounted) return;
         setState(() {
           _sendingCode = false;
-          _codeSent = true;
-          _emailMessage = '验证码已发送至校园邮箱（请查收校园邮箱，10 分钟内有效）';
+          _codeSent = delivered;
+          if (delivered) _cooldown();
+          _emailMessage = delivered
+              ? '验证码已发送至校园邮箱，10 分钟内有效。'
+              : '校园邮箱发信暂未开放，请使用下方邀请码登录。';
         });
       } on AccessException catch (e) {
         if (!mounted) return;
@@ -90,7 +108,7 @@ class _LoginPageState extends State<LoginPage> {
     setState(() {
       _sendingCode = false;
       _codeSent = true;
-      _emailMessage = '验证码已发送至校园邮箱（演示模式未真实发信）';
+      _emailMessage = '离线演示不会发送邮件。';
     });
   }
 
@@ -248,6 +266,16 @@ class _LoginPageState extends State<LoginPage> {
                 children: [
                   TextField(
                     controller: _emailController,
+                    readOnly: _sendingCode,
+                    onChanged: (_) {
+                      _timer?.cancel();
+                      _codeController.clear();
+                      setState(() {
+                        _seconds = 0;
+                        _codeSent = false;
+                        _emailMessage = null;
+                      });
+                    },
                     keyboardType: TextInputType.emailAddress,
                     decoration: const InputDecoration(
                       labelText: '校园邮箱',
@@ -272,10 +300,14 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                       const SizedBox(width: 10),
                       OutlinedButton(
-                        onPressed: _sendingCode ? null : _sendCode,
+                        onPressed: _sendingCode || _seconds > 0
+                            ? null
+                            : _sendCode,
                         child: Text(
                           _sendingCode
                               ? '发送中…'
+                              : _seconds > 0
+                              ? '${_seconds}s 后重发'
                               : (_codeSent ? '重新发送' : '获取验证码'),
                         ),
                       ),

@@ -93,16 +93,15 @@ void main() {
     backend.close();
   });
 
-  test('真实联调：校园邮箱验证码准入全流程', () async {
+  test('真实联调：非校园邮箱拦截与未启用发信状态', () async {
     final access = AccessClient(baseUrl: base);
     // 非校园邮箱应被拒绝
     await expectLater(
       access.requestEmailCode('someone@gmail.com'),
       throwsA(isA<AccessException>()),
     );
-    // 校园邮箱：发送验证码（服务端日志会打印验证码）
-    await access.requestEmailCode('student@cdut.edu.cn');
-    expect(true, isTrue); // 请求成功即未抛异常
+    // 独立服务未配置 SMTP，不得提示用户查收邮件。
+    expect(await access.requestEmailCode('student@cdut.edu.cn'), isFalse);
     access.close();
   });
 
