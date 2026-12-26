@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
@@ -47,6 +49,17 @@ class Lesson {
     this.last,
     this.cycle, [
     this.teacher = "",
+  ]);
+  Lesson moved(int weekday, int slot) => Lesson.parse([
+    name,
+    room,
+    weekday,
+    slot,
+    slot + to - from,
+    first,
+    last,
+    cycle,
+    teacher,
   ]);
   bool occurs(int w) =>
       w >= first && w <= last && (cycle == 0 || w % 2 == cycle % 2);
@@ -236,6 +249,33 @@ class Planner {
   }
   int week(DateTime day) =>
       (dateOnly(day).difference(start).inDays / 7).floor() + 1;
+  Future<void> syncWidget() async {
+    final lessons = [...courses]..sort((a, b) => a.from.compareTo(b.from));
+    try {
+      await const MethodChannel('cdut/schedule').invokeMethod<void>(
+        'sync',
+        jsonEncode({
+          'start': dateOnly(start).millisecondsSinceEpoch,
+          'lessons': [
+            for (final l in lessons)
+              {
+                'day': l.day,
+                'first': l.first,
+                'last': l.last,
+                'cycle': l.cycle,
+                'line': '${starts[l.from - 1]}  ${l.name}  ${l.room}'
+                    .replaceAll('\n', ' '),
+              },
+          ],
+        }),
+      );
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
   Future<bool> save() async =>
       await prefs?.setString(
         key,

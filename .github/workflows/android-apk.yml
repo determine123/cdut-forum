@@ -41,6 +41,7 @@ jobs:
       - name: 构建测试包
         if: '!inputs.CHECK_PUBLIC'
         env:
+          CDUT_TEST_APK: "true"
           BACKEND_URL: ${{ inputs.BACKEND_URL }}
         run: |
           flutter build apk --release --target-platform android-arm64 --dart-define="BACKEND_URL=$BACKEND_URL"
@@ -49,7 +50,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: '!inputs.CHECK_PUBLIC'
         with:
-          name: cdut-forum-android-arm64
+          name: cdut-forum-android-arm64-debug-signed
           path: |
             build/app/outputs/flutter-apk/app-release.apk
             build/app/outputs/flutter-apk/app-release.apk.sha256

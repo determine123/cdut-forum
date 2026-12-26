@@ -19,6 +19,13 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(engine)
         extractCasCallback(intent)?.let { pendingAuthCallback = it }
 
+        MethodChannel(engine.dartExecutor.binaryMessenger, "cdut/schedule").setMethodCallHandler { call, result ->
+            if (call.method == "sync") {
+                getSharedPreferences("schedule", MODE_PRIVATE).edit().putString("personal",call.arguments as String?).apply()
+                ScheduleWidget.refresh(this)
+                result.success(null)
+            } else result.notImplemented()
+        }
         authChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "cdut/auth").also { channel ->
             channel.setMethodCallHandler { call, result ->
                 if (call.method == "consumeInitialCallback") {

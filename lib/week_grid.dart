@@ -12,11 +12,13 @@ class WeekGrid extends StatelessWidget {
     required this.lessons,
     required this.add,
     required this.edit,
+    required this.move,
   });
   final DateTime mondayDate;
   final List<Lesson> lessons;
   final void Function(int day, int slot) add;
   final ValueChanged<Lesson> edit;
+  final void Function(Lesson, int, int) move;
 
   @override
   Widget build(BuildContext context) {
@@ -74,90 +76,118 @@ class WeekGrid extends StatelessWidget {
             : clash
             ? '${group.length} 门冲突'
             : l.name;
-        children.add(
-          SizedBox(
-            width: width,
-            height: unit * (end - i),
-            child: Padding(
-              padding: const EdgeInsets.all(2),
-              child: Material(
-                color: base.withValues(
-                  alpha: l == null ? (selected ? 0.09 : 0.04) : .16,
+        Widget cell = SizedBox(
+          width: width,
+          height: unit * (end - i),
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: Material(
+              color: base.withValues(
+                alpha: l == null ? (selected ? 0.09 : 0.04) : .16,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(
+                  color: base.withValues(alpha: l == null ? 0 : .38),
                 ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  side: BorderSide(
-                    color: base.withValues(alpha: l == null ? 0 : .38),
-                  ),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () async {
-                    if (l == null) {
-                      add(d, slot);
-                      return;
-                    }
-                    if (!clash) {
-                      edit(l);
-                      return;
-                    }
-                    final choice = await showModalBottomSheet<Lesson>(
-                      context: context,
-                      showDragHandle: true,
-                      builder: (ctx) => SafeArea(
-                        child: ListView(
-                          shrinkWrap: true,
-                          children: [
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () async {
+                  if (l == null) {
+                    add(d, slot);
+                    return;
+                  }
+                  if (!clash) {
+                    edit(l);
+                    return;
+                  }
+                  final choice = await showModalBottomSheet<Lesson>(
+                    context: context,
+                    showDragHandle: true,
+                    builder: (ctx) => SafeArea(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: [
+                          ListTile(
+                            title: Text(
+                              '${weekdays[d - 1]} 第 $slot 节 · 选择要调整的课',
+                            ),
+                          ),
+                          for (final lesson in group)
                             ListTile(
-                              title: Text(
-                                '${weekdays[d - 1]} 第 $slot 节 · 选择要调整的课',
-                              ),
+                              title: Text(lesson.name),
+                              subtitle: Text('${lesson.time}  ${lesson.room}'),
+                              trailing: const Icon(Icons.edit_outlined),
+                              onTap: () => Navigator.pop(ctx, lesson),
                             ),
-                            for (final lesson in group)
-                              ListTile(
-                                title: Text(lesson.name),
-                                subtitle: Text(
-                                  '${lesson.time}  ${lesson.room}',
-                                ),
-                                trailing: const Icon(Icons.edit_outlined),
-                                onTap: () => Navigator.pop(ctx, lesson),
-                              ),
-                          ],
-                        ),
+                        ],
                       ),
-                    );
-                    if (choice != null && context.mounted) edit(choice);
-                  },
-                  child: Semantics(
-                    label: '${weekdays[d - 1]}第$slot节 $label',
-                    child: Center(
-                      child: l == null
-                          ? Icon(
-                              Icons.add,
-                              size: 13,
-                              color: cs.outline.withValues(alpha: .45),
-                            )
-                          : Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                              ),
-                              child: Text(
-                                clash
-                                    ? label
-                                    : '$label${end - i > 1 && l.room.isNotEmpty ? "\n${l.room}" : ""}',
-                                maxLines: (end - i) * 3,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: clash ? cs.error : cs.onSurface,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                    ),
+                  );
+                  if (choice != null && context.mounted) edit(choice);
+                },
+                child: Semantics(
+                  label: '${weekdays[d - 1]}第$slot节 $label',
+                  child: Center(
+                    child: l == null
+                        ? Icon(
+                            Icons.add,
+                            size: 13,
+                            color: cs.outline.withValues(alpha: .45),
+                          )
+                        : Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Text(
+                              clash
+                                  ? label
+                                  : '$label${end - i > 1 && l.room.isNotEmpty ? "\n${l.room}" : ""}',
+                              maxLines: (end - i) * 3,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: clash ? cs.error : cs.onSurface,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                    ),
+                          ),
                   ),
                 ),
               ),
+            ),
+          ),
+        );
+        if (l != null && !clash) {
+          cell = LongPressDraggable<Lesson>(
+            data: l,
+            dragAnchorStrategy: pointerDragAnchorStrategy,
+            feedback: Transform.translate(
+              offset: const Offset(-40, -60),
+              child: Material(
+                elevation: 5,
+                borderRadius: BorderRadius.circular(12),
+                color: cs.primaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Text(
+                    l.name,
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                  ),
+                ),
+              ),
+            ),
+            childWhenDragging: Opacity(opacity: .35, child: cell),
+            child: cell,
+          );
+        }
+        final content = cell;
+        children.add(
+          DragTarget<Lesson>(
+            onAcceptWithDetails: (v) => move(v.data, d, slot),
+            builder: (_, over, _) => ColoredBox(
+              color: over.isEmpty ? Colors.transparent : cs.primaryContainer,
+              child: content,
             ),
           ),
         );

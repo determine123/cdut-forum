@@ -375,7 +375,7 @@ class DiscourseBackend implements WritableForumBackend {
     http.Client? httpClient,
     this.apiKey,
     this.timeout = const Duration(seconds: 12),
-    this.userAgent = 'cdut-forum-flutter/0.3.2',
+    this.userAgent = 'cdut-forum-flutter/0.3.3',
   }) : _http = httpClient ?? http.Client(),
        _base = Uri.parse(baseUrl.endsWith('/') ? baseUrl : '$baseUrl/');
 

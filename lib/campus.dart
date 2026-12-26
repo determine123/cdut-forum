@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'planner.dart';
+import 'markdown_editor.dart';
 import 'week_grid.dart';
 import 'backend.dart';
 import 'models.dart';
@@ -104,6 +107,15 @@ Future<List<String>?> fields(
                               onDraft?.call(values);
                             },
                           )
+                        : label == '正文' && onDraft != null
+                        ? MarkdownEditor(
+                            initial: values[i],
+                            busy: busy,
+                            onChanged: (v) {
+                              values[i] = v;
+                              onDraft(values);
+                            },
+                          )
                         : TextFormField(
                             initialValue: values[i],
                             readOnly: busy,
@@ -189,6 +201,7 @@ class _CampusState extends State<CampusPage> {
   Future<void> change(VoidCallback f) async {
     if (!mounted) return;
     setState(f);
+    unawaited(p.syncWidget());
     if (!await p.save() && mounted) message(context, '保存失败，本次修改仅在内存中有效');
   }
 
@@ -558,12 +571,39 @@ class _CampusState extends State<CampusPage> {
         ],
       ),
       if (p.grid) ...[
-        const Text('左右滑动查看全周，点空格添加，点课程编辑。'),
+        const Text('长按课程拖动到新起始节，点空格添加，点课程编辑。'),
         WeekGrid(
           mondayDate: p.start.add(Duration(days: (week - 1) * 7)),
           lessons: active,
           add: (d, s) => lesson(day: d, slot: s),
           edit: (l) => lesson(old: l),
+          move: (l, day, slot) async {
+            if (day == l.day && slot == l.from) return;
+            if (slot + l.to - l.from > 11) {
+              message(context, '剩余节次不足，请选择更早的起始节');
+              return;
+            }
+            final next = l.moved(day, slot);
+            final source = items;
+            final conflicts = source
+                .where((e) => e != l && e.clashes(next))
+                .toList();
+            if (conflicts.isNotEmpty) {
+              message(
+                context,
+                '与${conflicts.first.name}冲突 · ${next.collision(conflicts.first)}',
+              );
+              return;
+            }
+            if (await confirm(
+                  '将「${l.name}」全部上课周移至${weekdays[day - 1]}第 $slot–${next.to} 节？',
+                ) &&
+                mounted &&
+                source == items &&
+                source.contains(l)) {
+              await change(() => source[source.indexOf(l)] = next);
+            }
+          },
         ),
       ] else if (active.isEmpty)
         const Padding(

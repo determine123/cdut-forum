@@ -1,4 +1,6 @@
 import java.util.Properties
+import java.security.KeyStore
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -9,6 +11,7 @@ plugins {
 val keys = Properties().apply {
     val props = rootProject.file("key.properties")
     if (props.isFile) props.inputStream().use { load(it) }
+    getProperty("signingFile")?.let { rootProject.file(it).inputStream().use { input -> load(input) } }
 }
 fun signingValue(key: String, env: String) =
     System.getenv("ANDROID_" + env)?.takeIf { it.isNotBlank() } ?: keys.getProperty(key)
@@ -19,6 +22,19 @@ val aliasSecret = signingValue("keyPassword", "KEY_PASSWORD")
 val credentials = listOf(storePath, storeSecret, aliasName, aliasSecret)
 val configured = credentials.all { !it.isNullOrBlank() }
 require(configured || credentials.all { it.isNullOrBlank() }) { "Incomplete Android signing configuration" }
+
+val testSigning = System.getenv("CDUT_TEST_APK") == "true"
+if (configured) {
+    val store = KeyStore.getInstance(rootProject.file(requireNotNull(storePath)), requireNotNull(storeSecret).toCharArray())
+    val cert = requireNotNull(store.getCertificate(aliasName)) { "Missing signing certificate" }
+    val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
+    check(digest == "a2383c251756f610efae465c5f40a066eb1965741242c6306e7fffd3ef1f985e") { "Signing certificate differs from v0.3.3" }
+}
+tasks.configureEach {
+    if (name == "preReleaseBuild") doFirst {
+        check(configured || testSigning) { "Release signing required. See android/SIGNING.md" }
+    }
+}
 
 android {
     namespace = "com.cdutforum.cdut_forum"

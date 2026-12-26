@@ -23,13 +23,11 @@ import 'planner.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(
-    CdutForumApp(
-      state: AppState.fromEnvironment(
-        prefs: await SharedPreferences.getInstance(),
-      ),
-    ),
+  final state = AppState.fromEnvironment(
+    prefs: await SharedPreferences.getInstance(),
   );
+  unawaited(state.planner.syncWidget());
+  runApp(CdutForumApp(state: state));
 }
 
 class AppState extends ChangeNotifier {
@@ -134,6 +132,7 @@ class AppState extends ChangeNotifier {
 
   void setSession(AccessSession? session) {
     _session = session;
+    unawaited(planner.syncWidget());
     _bind();
     if (session == null) {
       prefs?.remove(_key);
@@ -160,6 +159,7 @@ class AppState extends ChangeNotifier {
   void setBackend(ForumBackend backend) {
     _session = null;
     _backend = backend;
+    unawaited(planner.syncWidget());
     notifyListeners();
   }
 }
