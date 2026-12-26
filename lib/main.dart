@@ -13,6 +13,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import 'access_client.dart';
 import 'backend.dart';
+import 'cas_channel.dart';
 import 'login_page.dart';
 import 'models.dart';
 import 'theme.dart';
@@ -141,9 +142,50 @@ class CdutForumApp extends StatefulWidget {
 
 class _CdutForumAppState extends State<CdutForumApp> {
   late final AppState _state = widget.state ?? AppState.fromEnvironment();
+  final GlobalKey<ScaffoldMessengerState> _messengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+  bool _exchangingCas = false;
+
+  @override
+  void initState() {
+    super.initState();
+    CasAuthBridge.setFallbackHandler(_handleGlobalCasCallback);
+    unawaited(CasAuthBridge.checkInitialCallback());
+  }
+
+  void _handleGlobalCasCallback(CasCallbackResult result) {
+    if (result.error != null) {
+      _messengerKey.currentState?.showSnackBar(
+        SnackBar(content: Text(result.error!)),
+      );
+      return;
+    }
+    final code = result.code;
+    final client = _state.accessClient;
+    if (code == null || client == null || _exchangingCas) return;
+    _exchangingCas = true;
+    unawaited(() async {
+      try {
+        final session = await client.exchangeCasCode(code);
+        if (!mounted) return;
+        _state.setSession(session);
+        _messengerKey.currentState?.showSnackBar(
+          SnackBar(content: Text('砚湖易办认证通过：已登录为 ${session.anonymousName}')),
+        );
+      } on AccessException catch (e) {
+        if (!mounted) return;
+        _messengerKey.currentState?.showSnackBar(
+          SnackBar(content: Text(e.message)),
+        );
+      } finally {
+        _exchangingCas = false;
+      }
+    }());
+  }
 
   @override
   void dispose() {
+    CasAuthBridge.clearFallbackHandler(_handleGlobalCasCallback);
     if (widget.state == null) _state.dispose();
     super.dispose();
   }
@@ -155,6 +197,7 @@ class _CdutForumAppState extends State<CdutForumApp> {
       builder: (context, _) {
         return MaterialApp(
           title: '成理校内论坛',
+          scaffoldMessengerKey: _messengerKey,
           debugShowCheckedModeBanner: false,
           theme: buildCdutTheme(Brightness.light),
           darkTheme: buildCdutTheme(Brightness.dark),

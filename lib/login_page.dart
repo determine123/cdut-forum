@@ -15,6 +15,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'access_client.dart';
 import 'backend.dart';
+import 'cas_channel.dart';
 import 'sso.dart';
 import 'models.dart';
 
@@ -43,12 +44,82 @@ class _LoginPageState extends State<LoginPage> {
   final _emailController = TextEditingController();
   final _codeController = TextEditingController();
   final _inviteController = TextEditingController();
+  final _casCodeController = TextEditingController();
   String? _emailMessage;
   String? _inviteMessage;
+  String? _casMessage;
   bool _sendingCode = false;
   bool _codeSent = false;
+  bool _loadingCasStatus = false;
+  bool _exchangingCas = false;
+  bool _showManualCasCode = false;
+  CasStatus? _casStatus;
   Timer? _timer;
   int _seconds = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    CasAuthBridge.setActiveHandler(_handleCasCallback);
+    unawaited(CasAuthBridge.checkInitialCallback());
+    if (widget.accessClient != null) {
+      unawaited(_refreshCasStatus());
+    }
+  }
+
+  Future<void> _refreshCasStatus() async {
+    final client = widget.accessClient;
+    if (client == null) return;
+    setState(() => _loadingCasStatus = true);
+    try {
+      final status = await client.getCasStatus();
+      if (!mounted) return;
+      setState(() {
+        _casStatus = status;
+        _loadingCasStatus = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingCasStatus = false);
+    }
+  }
+
+  void _handleCasCallback(CasCallbackResult result) {
+    if (!mounted) return;
+    if (result.error != null) {
+      setState(() => _casMessage = result.error);
+      return;
+    }
+    if (result.code != null) {
+      unawaited(_exchangeCasCode(result.code!));
+    }
+  }
+
+  Future<void> _exchangeCasCode(String rawCode) async {
+    final client = widget.accessClient;
+    if (client == null || _exchangingCas) return;
+    final code = rawCode.trim();
+    if (code.isEmpty) {
+      setState(() => _casMessage = '请输入浏览器桥接页显示的一次性登录码');
+      return;
+    }
+    setState(() {
+      _exchangingCas = true;
+      _casMessage = null;
+    });
+    try {
+      final session = await client.exchangeCasCode(code);
+      if (!mounted) return;
+      widget.onSession?.call(session);
+      Navigator.of(context).pop(true);
+    } on AccessException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _exchangingCas = false;
+        _casMessage = e.message;
+      });
+    }
+  }
 
   void _cooldown() {
     _timer?.cancel();
@@ -63,10 +134,12 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   void dispose() {
+    CasAuthBridge.clearActiveHandler(_handleCasCallback);
     _timer?.cancel();
     _emailController.dispose();
     _codeController.dispose();
     _inviteController.dispose();
+    _casCodeController.dispose();
     super.dispose();
   }
 
@@ -185,19 +258,35 @@ class _LoginPageState extends State<LoginPage> {
     });
   }
 
-  /// 打开学校官方统一认证页；密码只在 cas.paas.cdut.edu.cn 输入，
-  /// 本应用不接触、不保存学校密码。认证成功后 CAS 会带 ticket 回调
-  /// 已登记的 service 地址，由论坛后端校验并换发本论坛会话。
+  /// 发起砚湖易办统一身份认证（CAS 2.0/3.0）；密码只在 cas.paas.cdut.edu.cn 输入，
+  /// 本应用不接触、不保存学校密码。服务端校验票据后通过 cdutforum://auth/cas?code=...
+  /// 深链回传一次性换票码，由本页自动调用 /auth/cas/exchange 完成登录。
   Future<void> _openCas(BuildContext context) async {
-    const url = '${CdutSsoEndpoints.casBase}/login';
+    final client = widget.accessClient;
+    if (client == null) {
+      setState(() => _casMessage = '离线演示模式无法连接统一身份认证，请连接线上服务端。');
+      return;
+    }
+    final status = _casStatus;
+    if (status == null || !status.enabled) {
+      setState(
+        () => _casMessage =
+            '服务端与本 App 已就绪砚湖易办 CAS 深链回调，正在等待学校网络与信息化处完成正式域名回调白名单登记；当前请先使用校园邮箱或邀请码登录。',
+      );
+      return;
+    }
+    final loginUri = client.casLoginUri(
+      android: true,
+      loginPath: status.androidLoginPath,
+    );
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('前往学校统一身份认证'),
+        title: const Text('前往砚湖易办统一身份认证'),
         content: const Text(
-          '将打开成都理工大学官方认证页（cas.paas.cdut.edu.cn）。\n\n'
-          '请在官方页面输入砚湖易办账号与密码——本应用不会接触、也不会保存你的学校密码。\n\n'
-          '论坛暂未接通认证回调，请使用校园邮箱或邀请码登录论坛。',
+          '将通过系统浏览器跳转成都理工大学官方认证页（cas.paas.cdut.edu.cn）。\n\n'
+          '请在官方页面输入砚湖易办账号与密码——本应用永不接触、也不保存你的学校密码。\n\n'
+          '认证通过后会自动跳回「成理校内论坛」完成匿名登录；若浏览器未自动跳回，也可在页面上点击返回按钮或复制一次性登录码。',
         ),
         actions: [
           TextButton(
@@ -213,13 +302,31 @@ class _LoginPageState extends State<LoginPage> {
     );
     if (confirmed != true || !context.mounted) return;
     final opened = await launchUrl(
-      Uri.parse(url),
+      loginUri,
+      mode: LaunchMode.externalApplication,
+    );
+    if (!context.mounted) return;
+    if (opened) {
+      setState(() {
+        _showManualCasCode = true;
+        _casMessage = '已在浏览器打开砚湖易办认证，完成登录后将自动返回本应用。';
+      });
+    } else {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('无法打开系统浏览器，请检查浏览器设置或网络')));
+    }
+  }
+
+  Future<void> _openYanhuPortal(BuildContext context) async {
+    final opened = await launchUrl(
+      Uri.parse(CdutSsoEndpoints.ehall),
       mode: LaunchMode.externalApplication,
     );
     if (!opened && context.mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('无法打开学校统一身份认证页面，请检查浏览器或网络')));
+      ).showSnackBar(const SnackBar(content: Text('无法打开砚湖易办官方入口')));
     }
   }
 
@@ -347,19 +454,50 @@ class _LoginPageState extends State<LoginPage> {
           ),
           const SizedBox(height: 20),
 
-          // 方式二：统一身份认证（待学校接入）
-          const _SectionTitle('方式二 · 学校统一身份认证（SSO）'),
+          // 方式二：砚湖易办统一身份认证（CAS 2.0/3.0 + Android 深链回调）
+          const _SectionTitle('方式二 · 砚湖易办统一身份认证（CAS）'),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Row(
+                    children: [
+                      Icon(
+                        _casStatus?.enabled == true
+                            ? Icons.verified_user_outlined
+                            : Icons.schedule_outlined,
+                        size: 18,
+                        color: _casStatus?.enabled == true
+                            ? scheme.primary
+                            : scheme.secondary,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          _loadingCasStatus
+                              ? '正在检测服务端砚湖易办 CAS 开通状态…'
+                              : (_casStatus?.enabled == true
+                                    ? '服务端已启用砚湖易办 CAS，支持一键跳转并自动返回 App'
+                                    : '服务端与 App 深链回调已就绪，待学校网信处登记正式域名白名单后一键启用'),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: _casStatus?.enabled == true
+                                ? scheme.primary
+                                : scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   Text(
-                    '需由学校网络与信息化处正式接入后启用。启用后跳转学校官方认证页完成登录，'
-                    '本应用不接触、不保存你的学校账号密码。',
+                    '全程跳转学校官方认证页（cas.paas.cdut.edu.cn），本应用永不接触你的学校密码；'
+                    '服务端仅用单向加盐哈希映射固定匿名号，不落盘明文学号。',
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 13,
                       height: 1.55,
                       color: scheme.onSurfaceVariant,
                     ),
@@ -367,12 +505,79 @@ class _LoginPageState extends State<LoginPage> {
                   const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: () => _openCas(context),
-                      icon: const Icon(Icons.account_balance_outlined),
-                      label: const Text('使用学校统一身份认证登录'),
-                    ),
+                    child: _casStatus?.enabled == true
+                        ? FilledButton.icon(
+                            onPressed: _exchangingCas
+                                ? null
+                                : () => _openCas(context),
+                            icon: const Icon(Icons.account_balance_outlined),
+                            label: Text(
+                              _exchangingCas ? '正在完成认证登录…' : '使用砚湖易办统一身份认证登录',
+                            ),
+                          )
+                        : OutlinedButton.icon(
+                            onPressed: _loadingCasStatus
+                                ? null
+                                : _refreshCasStatus,
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('重新检测砚湖易办开通状态'),
+                          ),
                   ),
+                  if (_casStatus?.enabled != true) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: TextButton.icon(
+                        onPressed: () => _openYanhuPortal(context),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                        label: const Text('打开砚湖易办官方大厅（bsdt.cdut.edu.cn）'),
+                      ),
+                    ),
+                  ],
+                  if (_casStatus?.enabled == true) ...[
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: () => setState(
+                        () => _showManualCasCode = !_showManualCasCode,
+                      ),
+                      child: Text(
+                        _showManualCasCode ? '收起手动登录码输入' : '浏览器未自动跳回？粘贴一次性登录码',
+                      ),
+                    ),
+                    if (_showManualCasCode) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _casCodeController,
+                              decoration: const InputDecoration(
+                                labelText: '一次性登录码（60 秒有效）',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonal(
+                            onPressed: _exchangingCas
+                                ? null
+                                : () =>
+                                      _exchangeCasCode(_casCodeController.text),
+                            child: const Text('完成登录'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                  if (_casMessage != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _casMessage!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

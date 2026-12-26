@@ -152,4 +152,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  test('砚湖易办 CAS 状态探测、Android 深链解析与一次性换票登录', () async {
+    final parsedOk = CasCallbackResult.parseUri(
+      'cdutforum://auth/cas?code=abc-123',
+    );
+    expect(parsedOk?.code, 'abc-123');
+    expect(parsedOk?.error, isNull);
+
+    final parsedErr = CasCallbackResult.parseUri(
+      'cdutforum://auth/cas?error=%E6%A0%A1%E9%AA%8C%E5%A4%B1%E8%B4%A5',
+    );
+    expect(parsedErr?.error, '校验失败');
+    expect(CasCallbackResult.parseUri('https://evil.example/cas?code=x'), isNull);
+
+    final client = AccessClient(
+      baseUrl: 'https://forum.example.edu.cn',
+      httpClient: MockClient((r) async {
+        if (r.url.path == '/auth/cas/status') {
+          return http.Response(
+            '{"ok":true,"enabled":true,"provider":"砚湖易办 CAS","casBase":"https://cas.paas.cdut.edu.cn/cas","loginPath":"/auth/cas/login","androidLoginPath":"/auth/cas/login?client=android","androidCallbackScheme":"cdutforum://auth/cas"}',
+            200,
+          );
+        }
+        if (r.url.path == '/auth/cas/exchange') {
+          return http.Response(
+            '{"ok":true,"token":"tok-cas-1","anonymousName":"砚湖-8888","role":"grad"}',
+            200,
+          );
+        }
+        return http.Response('{"error":"not found"}', 404);
+      }),
+    );
+    final status = await client.getCasStatus();
+    expect(status.enabled, isTrue);
+    expect(status.androidCallbackScheme, 'cdutforum://auth/cas');
+    expect(
+      client.casLoginUri(android: true).toString(),
+      'https://forum.example.edu.cn/auth/cas/login?client=android',
+    );
+    final session = await client.exchangeCasCode('abc-123');
+    expect(session.token, 'tok-cas-1');
+    expect(session.anonymousName, '砚湖-8888');
+    expect(session.role, 'grad');
+  });
 }

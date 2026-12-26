@@ -1,10 +1,12 @@
-/// 成理校内论坛 · 准入 API 客户端（过渡方案：校园邮箱验证码 / 邀请码）
+/// 成理校内论坛 · 准入 API 客户端（校园邮箱验证码 / 砚湖易办 CAS / 邀请码）
 ///
-/// 在 CAS/SSO 开通前，对接本地/自建服务端的 `/auth/*` 接口完成真实联调。
-/// 服务端约定：
-///   POST /auth/email/request  { email } → { ok, sent }
-///   POST /auth/email/verify   { email, code } → { ok, token, anonymousName }
-///   POST /auth/invite/verify  { code } → { ok, token, anonymousName }
+/// 对接服务端的 `/auth/*` 接口：
+///   GET  /auth/cas/status     → { ok, enabled, provider, casBase, androidLoginPath, androidCallbackScheme }
+///   GET  /auth/cas/login?client=android → 302 跳转学校官方 CAS 登录页
+///   POST /auth/cas/exchange   { code } → { ok, token, anonymousName, role }
+///   POST /auth/email/request  { email } → { ok, sent, delivery }
+///   POST /auth/email/verify   { email, code, role? } → { ok, token, anonymousName, role }
+///   POST /auth/invite/verify  { code, role? } → { ok, token, anonymousName, role }
 library;
 
 import 'dart:convert';
@@ -27,6 +29,50 @@ class AccessSession {
 
   final String token;
   final String anonymousName;
+}
+
+class CasStatus {
+  const CasStatus({
+    required this.enabled,
+    required this.provider,
+    required this.casBase,
+    required this.loginPath,
+    required this.androidLoginPath,
+    required this.androidCallbackScheme,
+  });
+
+  final bool enabled;
+  final String provider;
+  final String casBase;
+  final String loginPath;
+  final String androidLoginPath;
+  final String androidCallbackScheme;
+}
+
+class CasCallbackResult {
+  const CasCallbackResult({this.code, this.error});
+
+  final String? code;
+  final String? error;
+
+  static CasCallbackResult? parseUri(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null ||
+        uri.scheme != 'cdutforum' ||
+        uri.host != 'auth' ||
+        uri.path != '/cas') {
+      return null;
+    }
+    final code = uri.queryParameters['code']?.trim();
+    final error = uri.queryParameters['error']?.trim();
+    if ((code == null || code.isEmpty) && (error == null || error.isEmpty)) {
+      return null;
+    }
+    return CasCallbackResult(
+      code: (code != null && code.isNotEmpty) ? code : null,
+      error: (error != null && error.isNotEmpty) ? error : null,
+    );
+  }
 }
 
 class AccessException implements Exception {
@@ -71,6 +117,38 @@ class AccessClient {
       'code': code,
       'role': ?role,
     });
+    return _session(json);
+  }
+
+  Future<CasStatus> getCasStatus() async {
+    final json = await _request('/auth/cas/status');
+    return CasStatus(
+      enabled: json['enabled'] == true,
+      provider: (json['provider'] ?? '成都理工大学统一身份认证（砚湖易办 CAS）').toString(),
+      casBase: (json['casBase'] ?? 'https://cas.paas.cdut.edu.cn/cas')
+          .toString(),
+      loginPath: (json['loginPath'] ?? '/auth/cas/login').toString(),
+      androidLoginPath:
+          (json['androidLoginPath'] ?? '/auth/cas/login?client=android')
+              .toString(),
+      androidCallbackScheme:
+          (json['androidCallbackScheme'] ?? 'cdutforum://auth/cas').toString(),
+    );
+  }
+
+  Uri casLoginUri({bool android = true, String? loginPath}) {
+    final path =
+        loginPath ??
+        (android ? '/auth/cas/login?client=android' : '/auth/cas/login');
+    return _base.resolve(path);
+  }
+
+  Future<AccessSession> exchangeCasCode(String code) async {
+    final clean = code.trim();
+    if (clean.isEmpty) {
+      throw const AccessException('请输入一次性登录码');
+    }
+    final json = await _request('/auth/cas/exchange', {'code': clean});
     return _session(json);
   }
 

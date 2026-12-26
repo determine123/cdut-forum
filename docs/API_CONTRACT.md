@@ -36,9 +36,9 @@
 | `POST` | `/auth/invite/verify` | `{ code }` | `200 { ok: true, token, anonymousName }`（一次性，重复使用返回 `409`） |
 | `GET` | `/auth/me` | 无（带认证头） | `200 { ok: true, authenticated: true, anonymousName, role, roleLabel, authMethod }` |
 | `POST` | `/auth/logout` | 无（带认证头） | `200 { ok: true }` |
-| `GET` | `/auth/cas/status` | 无 | `200 { ok, enabled, provider, casBase, callbackConfigured, loginPath }` |
-| `GET` | `/auth/cas/login` | 无 | `302` 跳转 `cas.paas.cdut.edu.cn/cas/login?service=...`（未启用返回 `503`） |
-| `GET` | `/auth/cas/callback` | `?ticket=ST-xxx` | 服务端校验 ticket + 防重放，映射匿名号并 `302` 至 `/#/auth/cas?code=...` |
+| `GET` | `/auth/cas/status` | 无 | `200 { ok, enabled, provider, casBase, callbackConfigured, loginPath, androidLoginPath, androidCallbackScheme }` |
+| `GET` | `/auth/cas/login` | `?client=android` 可选 | `302` 跳转 `cas.paas.cdut.edu.cn/cas/login?service=...`（未启用返回 `503`；Android 端以 HttpOnly Cookie 标记而不改 `service` 白名单） |
+| `GET` | `/auth/cas/callback` | `?ticket=ST-xxx` | 服务端校验 ticket + 防重放，映射匿名号；网页端 `302` 至 `/#/auth/cas?code=...`，Android 端返回 `cdutforum://auth/cas?code=...` 深链桥接页 |
 | `POST` | `/auth/cas/exchange` | `{ code }` | 消费一次性 `code`，返回 `200 { ok, token, anonymousName, role, roleLabel, authMethod: "cas" }` |
 | `GET` | `/auth/cas/logout` | 无 | `302` 跳转学校 CAS 官方单点登出页 |
 

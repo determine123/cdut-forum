@@ -809,3 +809,78 @@ test("排序参数、gzip 压缩与全部已读接口正常生效", async () => 
   const after = await (await fetch(base + "/notifications.json")).json();
   assert.ok(after.notifications.every((n) => n.read === true));
 });
+
+test("Android 客户端砚湖易办 CAS 深链回调闭环：Cookie 标记不改 service 白名单并输出 cdutforum:// 桥接页", async () => {
+  const validTickets = new Map([
+    ["ST-ANDROID-1", { user: "2025000888", type: "研究生" }],
+  ]);
+  const mockCas = http.createServer((req, res) => {
+    const u = new URL(req.url, "http://127.0.0.1");
+    if (u.pathname === "/cas/serviceValidate") {
+      const tk = u.searchParams.get("ticket");
+      const rec = validTickets.get(tk);
+      if (!rec) {
+        res.writeHead(200, { "Content-Type": "application/xml" });
+        return res.end(`<cas:serviceResponse><cas:authenticationFailure code="INVALID_TICKET"/></cas:serviceResponse>`);
+      }
+      validTickets.delete(tk);
+      res.writeHead(200, { "Content-Type": "application/xml; charset=utf-8" });
+      return res.end(`<cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas"><cas:authenticationSuccess><cas:user>${rec.user}</cas:user><cas:attributes><cas:userType>${rec.type}</cas:userType></cas:attributes></cas:authenticationSuccess></cas:serviceResponse>`);
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((r) => mockCas.listen(0, "127.0.0.1", r));
+  const casBase = `http://127.0.0.1:${mockCas.address().port}/cas`;
+
+  const app = createApp({
+    rateLimit: false,
+    cas: {
+      enabled: true,
+      baseUrl: casBase,
+      validatePath: "/serviceValidate",
+      callbackUrl: "http://127.0.0.1/auth/cas/callback",
+      frontendUrl: "http://127.0.0.1",
+      salt: "android-cas-test-salt",
+    },
+  });
+  const srv = http.createServer(app);
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const u = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const status = await (await fetch(u + "/auth/cas/status")).json();
+    assert.equal(status.enabled, true);
+    assert.equal(status.androidLoginPath, "/auth/cas/login?client=android");
+    assert.equal(status.androidCallbackScheme, "cdutforum://auth/cas");
+
+    const loginResp = await fetch(u + "/auth/cas/login?client=android", { redirect: "manual" });
+    assert.equal(loginResp.status, 302);
+    assert.equal(loginResp.headers.get("location"), `${casBase}/login?service=${encodeURIComponent("http://127.0.0.1/auth/cas/callback")}`);
+    const setCookie = loginResp.headers.get("set-cookie") || "";
+    assert.ok(setCookie.includes("cdut_cas_client=android"));
+
+    const cbResp = await fetch(u + "/auth/cas/callback?ticket=ST-ANDROID-1", {
+      headers: { Cookie: "cdut_cas_client=android" },
+      redirect: "manual",
+    });
+    assert.equal(cbResp.status, 200);
+    assert.ok((cbResp.headers.get("content-type") || "").includes("text/html"));
+    assert.ok((cbResp.headers.get("set-cookie") || "").includes("Max-Age=0"));
+    const html = await cbResp.text();
+    const m = /cdutforum:\/\/auth\/cas\?code=([A-Za-z0-9-]+)/.exec(html);
+    assert.ok(m, "桥接页应包含 cdutforum://auth/cas?code= 深链");
+
+    const ex = await (await fetch(u + "/auth/cas/exchange", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: m[1] }),
+    })).json();
+    assert.equal(ex.ok, true);
+    assert.equal(ex.role, "grad");
+    assert.equal(ex.authMethod, "cas");
+    assert.ok(ex.token && ex.anonymousName);
+  } finally {
+    await new Promise((r) => srv.close(r));
+    app.close();
+    await new Promise((r) => mockCas.close(r));
+  }
+});

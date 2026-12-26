@@ -723,6 +723,75 @@ export function createApp(options = {}) {
 
   // ── 成都理工大学统一身份认证（砚湖易办 CAS 2.0/3.0）──────
 
+  const parseCookies = (req) => {
+    const out = {};
+    const raw = String(req.headers.cookie || "");
+    for (const part of raw.split(";")) {
+      const idx = part.indexOf("=");
+      if (idx <= 0) continue;
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      if (!k) continue;
+      try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
+    }
+    return out;
+  };
+
+  const escapeHtml = (s) => String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+  const renderAndroidCasBridge = ({ code = "", error = "" }) => {
+    const query = code ? `code=${encodeURIComponent(code)}` : `error=${encodeURIComponent(error)}`;
+    const deepLink = `cdutforum://auth/cas?${query}`;
+    const safeLink = escapeHtml(deepLink);
+    const ok = Boolean(code);
+    return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${ok ? "砚湖易办认证已通过 · 成理校内论坛" : "砚湖易办登录未完成 · 成理校内论坛"}</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#f4f7f7;color:#102027;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;}
+  .card{max-width:420px;width:100%;background:#fff;border:1px solid rgba(15,30,38,.1);border-radius:16px;padding:22px;box-shadow:0 8px 28px rgba(10,30,35,.08);}
+  h1{margin:0 0 8px;font-size:19px;}
+  p{margin:0 0 14px;font-size:14px;line-height:1.6;color:#4a5e68;}
+  .btn{display:block;width:100%;box-sizing:border-box;text-align:center;text-decoration:none;border:0;border-radius:11px;padding:12px 16px;font-size:15px;font-weight:700;cursor:pointer;background:#0e6f6b;color:#fff;}
+  .btn-sub{margin-top:10px;background:#edf3f3;color:#102027;}
+  .code-box{margin-top:14px;padding:12px;border-radius:10px;background:#edf3f3;word-break:break-all;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;}
+  .err{color:#b42318;background:rgba(180,35,24,.08);padding:10px 12px;border-radius:10px;margin-bottom:14px;font-size:13.5px;}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>${ok ? "砚湖易办身份核验通过" : "砚湖易办登录未完成"}</h1>
+  ${ok
+    ? `<p>正在自动返回「成理校内论坛」App 完成登录。若浏览器未自动拉起应用，请点击下方按钮；也可复制一次性登录码（60 秒有效）粘贴回 App。</p>
+       <a class="btn" id="openApp" href="${safeLink}">返回成理校内论坛 App 完成登录</a>
+       <div class="code-box" id="codeText">${escapeHtml(code)}</div>
+       <button class="btn btn-sub" id="copyBtn" type="button">复制一次性登录码</button>`
+    : `<div class="err">${escapeHtml(error)}</div>
+       <a class="btn" href="${safeLink}">返回成理校内论坛 App</a>`}
+</div>
+<script>
+(function(){
+  var link=${JSON.stringify(deepLink)};
+  ${ok ? `setTimeout(function(){ window.location.href = link; }, 120);
+  var btn=document.getElementById('copyBtn');
+  if(btn){btn.addEventListener('click',function(){
+    var t=document.getElementById('codeText').textContent;
+    if(navigator.clipboard){navigator.clipboard.writeText(t).then(function(){btn.textContent='已复制，请切回 App 粘贴';});}
+  });}` : ""}
+})();
+</script>
+</body>
+</html>`;
+  };
+
   routes.push({
     method: "GET",
     pattern: /^\/auth\/cas\/status$/,
@@ -734,6 +803,8 @@ export function createApp(options = {}) {
         casBase: casConfig ? casConfig.baseUrl : DEFAULT_CAS_BASE,
         callbackConfigured: Boolean(casConfig?.callbackUrl),
         loginPath: "/auth/cas/login",
+        androidLoginPath: "/auth/cas/login?client=android",
+        androidCallbackScheme: "cdutforum://auth/cas",
       });
     },
   });
@@ -741,14 +812,21 @@ export function createApp(options = {}) {
   routes.push({
     method: "GET",
     pattern: /^\/auth\/cas\/login$/,
-    handler: (_req, res) => {
+    handler: (req, res) => {
       if (!casConfig) {
         return sendJson(res, 503, {
           error: "砚湖易办统一身份认证（CAS）尚未完成网信处回调白名单登记与启用，当前请使用校园邮箱或邀请码登录",
         });
       }
+      const url = new URL(req.url, "http://localhost");
+      const client = (url.searchParams.get("client") || "").trim().toLowerCase();
+      const secureFlag = casConfig.callbackUrl.startsWith("https://") ? "; Secure" : "";
+      const cookie = client === "android"
+        ? `cdut_cas_client=android; Max-Age=300; Path=/auth/cas; HttpOnly; SameSite=Lax${secureFlag}`
+        : `cdut_cas_client=; Max-Age=0; Path=/auth/cas; HttpOnly; SameSite=Lax${secureFlag}`;
       res.writeHead(302, {
         Location: buildCasLoginUrl(casConfig),
+        "Set-Cookie": cookie,
         "Cache-Control": "no-store",
       });
       res.end();
@@ -762,22 +840,42 @@ export function createApp(options = {}) {
       if (!casConfig) {
         return sendJson(res, 503, { error: "CAS 未启用" });
       }
-      const redirectWith = (query) => {
+      const url = new URL(req.url, "http://localhost");
+      const cookies = parseCookies(req);
+      const isAndroid = cookies.cdut_cas_client === "android" || (url.searchParams.get("client") || "").trim().toLowerCase() === "android";
+      const secureFlag = casConfig.callbackUrl.startsWith("https://") ? "; Secure" : "";
+      const clearCookie = `cdut_cas_client=; Max-Age=0; Path=/auth/cas; HttpOnly; SameSite=Lax${secureFlag}`;
+
+      const finish = ({ code = "", error = "" }) => {
+        if (isAndroid) {
+          const html = Buffer.from(renderAndroidCasBridge({ code, error }), "utf8");
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Length": html.length,
+            "Set-Cookie": clearCookie,
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+          });
+          res.end(html);
+          return;
+        }
+        const query = code ? `code=${encodeURIComponent(code)}` : `error=${encodeURIComponent(error)}`;
         res.writeHead(302, {
           Location: `${casConfig.frontendUrl}/#/auth/cas?${query}`,
+          "Set-Cookie": clearCookie,
           "Cache-Control": "no-store",
         });
         res.end();
       };
 
       if (!checkRate(`cas_cb:${getClientIp(req)}`, 20, 60_000)) {
-        return redirectWith(`error=${encodeURIComponent("登录请求过于频繁，请稍后再试")}`);
+        return finish({ error: "登录请求过于频繁，请稍后再试" });
       }
 
-      const url = new URL(req.url, "http://localhost");
       const ticket = (url.searchParams.get("ticket") || "").trim();
       if (!ticket) {
-        return redirectWith(`error=${encodeURIComponent("未收到学校认证票据，请重新点击砚湖易办登录")}`);
+        return finish({ error: "未收到学校认证票据，请重新点击砚湖易办登录" });
       }
 
       // 清理过期 ticket 防重放表
@@ -786,7 +884,7 @@ export function createApp(options = {}) {
         if (exp <= now) usedCasTickets.delete(k);
       }
       if (usedCasTickets.has(ticket)) {
-        return redirectWith(`error=${encodeURIComponent("认证票据已被使用，请重新登录")}`);
+        return finish({ error: "认证票据已被使用，请重新登录" });
       }
       usedCasTickets.set(ticket, now + 10 * 60_000);
 
@@ -795,7 +893,7 @@ export function createApp(options = {}) {
         identity = await validateCasTicket(casConfig, ticket, casFetch);
       } catch (err) {
         console.error("[cas] 票据校验失败:", err.message);
-        return redirectWith(`error=${encodeURIComponent("学校统一身份认证校验未通过，请重试")}`);
+        return finish({ error: "学校统一身份认证校验未通过，请重试" });
       }
 
       // 单向加盐哈希映射：同一学号/工号始终映射同一匿名号，不落盘明文学号
@@ -823,7 +921,7 @@ export function createApp(options = {}) {
         expiresAt: now + 60_000,
       });
 
-      return redirectWith(`code=${encodeURIComponent(oneTimeCode)}`);
+      return finish({ code: oneTimeCode });
     },
   });
 

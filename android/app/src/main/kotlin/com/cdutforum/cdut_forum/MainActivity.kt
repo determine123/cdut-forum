@@ -7,9 +7,30 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var pending: Pair<String, MethodChannel.Result>? = null
+    private var authChannel: MethodChannel? = null
+    private var pendingAuthCallback: String? = null
+
+    private fun extractCasCallback(intent: Intent?): String? {
+        val raw = intent?.dataString ?: return null
+        return if (raw.startsWith("cdutforum://auth/cas")) raw else null
+    }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        extractCasCallback(intent)?.let { pendingAuthCallback = it }
+
+        authChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "cdut/auth").also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "consumeInitialCallback") {
+                    val uri = pendingAuthCallback
+                    pendingAuthCallback = null
+                    result.success(uri)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
+
         MethodChannel(engine.dartExecutor.binaryMessenger, "cdut/calendar").setMethodCallHandler { call, result ->
             if (call.method != "save") {
                 result.notImplemented()
@@ -27,6 +48,18 @@ class MainActivity : FlutterActivity() {
                     result.error("picker", "无法选择保存位置", null)
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val callback = extractCasCallback(intent) ?: return
+        val channel = authChannel
+        if (channel != null) {
+            channel.invokeMethod("onCallback", callback)
+        } else {
+            pendingAuthCallback = callback
         }
     }
 
