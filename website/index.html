@@ -8,10 +8,10 @@
 <body id="top"><header><a href="#top"><img alt="" src="assets/icon-192.png" width="36">成理校内论坛</a>
 <nav><a href="#preview">体验</a><a href="#download">下载</a><a href="#about">关于</a><a href="https://github.com/determine123/cdut-forum">GitHub ↗</a></nav><button id="theme" aria-label="切换浅色或深色">◐</button></header>
 <main><section class="hero" id="preview"><div>
-<small>CDUT FORUM　/　ANDROID 0.3.4</small>
+<small>CDUT FORUM　/　ANDROID 0.3.5</small>
 <h1>聊聊校园，<br><em>排好这一周。</em></h1>
 <p>从选课经验到科研组队，与成理同学匿名交流。<br>把心仪的课程放进周课表，提前看看哪里有冲突。</p>
-<div class="actions"><a class="primary" href="#download">下载 Android 版 ↓</a><a href="#web">打开网页版 ↗</a></div>
+<div class="actions"><a class="primary" href="#download">下载 Android 版 ↓</a><a href="http://43.167.191.196:8190/">进入论坛 ↗</a></div>
 <div class="choices" aria-label="切换示例"><button aria-pressed="true">社区</button><button aria-pressed="false">阅读</button><button aria-pressed="false">课表</button></div>
 </div>
 <div class="stage"><div class="phone"><small>砚湖　/　功能示意</small>
@@ -22,16 +22,27 @@
 <div class="screen" hidden><h2>话题详情</h2><b>楼内搜索　 #12</b><article>匹配 1 层<h3>#12　砚湖-2086</h3>除了记录本，记得带防水袋。实习路线以老师的通知为准。</article><label>正文字号 <input aria-label="预览字号" type="range" min="14" max="20" value="16"></label></div>
 <div class="screen" hidden><h2>第 8 周</h2><b>个人课表　 /　 模拟方案 A</b><article>周一　08:10 — 09:50<h3>普通地质学</h3>教学楼 201</article><article>周二　10:15 — 11:55<h3>高等数学</h3>教学楼 306</article><article>长按课程移动，自动检查冲突。</article></div>
 </div><img src="assets/mascot-512.png" alt="龙小砚"></div></section>
-<section id="download"><small>01　/　开始使用</small><h2>选一个入口</h2>
-<div class="cards"><div><h3>Android · v0.3.4</h3><p>Android 7.0 及以上 · arm64 · 正式签名</p>
-<a class="primary" href="https://github.com/determine123/cdut-forum/releases/download/v0.3.4/cdut-forum-v0.3.4-arm64.apk">下载 APK ↓</a>　<a href="https://github.com/determine123/cdut-forum/releases/tag/v0.3.4">更新记录</a>
-<p>v0.3.3 可使用同签名新版升级。v0.3.2 及更早版本请先备份课表、成绩和草稿，再卸载旧版。</p>
-<a href="https://github.com/determine123/cdut-forum/releases/download/v0.3.4/cdut-forum-v0.3.4-arm64.apk.sha256">下载 SHA-256 校验文件</a></div>
+<section id="screens">
+<small>01　/　网页论坛预览</small><h2>从发现到看大图</h2>
+<p>以下截图使用本地示例话题，点图可放大。</p>
+<div class="shots">
+<button><img loading="lazy" src="assets/forum-feed.png" alt="发现页的多角色筛选和精简列表">筛选感兴趣的话题</button>
+<button><img loading="lazy" src="assets/forum-thread.png" alt="话题详情的楼层筛选与阅读字号">在长帖里找回复</button>
+<button><img loading="lazy" src="assets/forum-gallery.png" alt="图片浏览器中的龙小砚">翻页和缩放图片</button>
+</div>
+<dialog aria-label="网页界面预览"><button autofocus>关闭 ×</button><img alt=""></dialog>
+</section>
+<section id="download"><small>02　/　开始使用</small><h2>选一个入口</h2>
+<div class="cards"><div><h3>Android · v0.3.5</h3><p>Android 7.0 及以上 · arm64 · 正式签名</p>
+<a class="primary" href="https://github.com/determine123/cdut-forum/releases/download/v0.3.5/cdut-forum-v0.3.5-arm64.apk">下载 APK ↓</a>　<a href="https://github.com/determine123/cdut-forum/releases/tag/v0.3.5">更新记录</a>
+<p>v0.3.3、v0.3.4 正式包可同签名升级。v0.3.2 及更早版本请先备份课表、成绩和草稿，再卸载旧版。</p>
+<a href="https://github.com/determine123/cdut-forum/releases/download/v0.3.5/cdut-forum-v0.3.5-arm64.apk.sha256">下载 SHA-256 校验文件</a></div>
 <div id="web"><h3>网页版 Flow</h3><p>手机和电脑可直接浏览，登录后参与讨论。</p>
 <a class="primary" href="http://43.167.191.196:8190/">进入论坛 ↗</a>　<button id="copy">复制地址</button>
 <p>当前使用明文 HTTP，传输内容可能被读取或修改。请勿提交敏感信息。官网预览均为示例数据。</p></div></div></section>
-<section id="about"><small>02　/　关于</small><h2>使用前想知道的事</h2>
-<details open><summary>新版阅读功能在哪里？</summary><p>打开话题，点放大镜搜索正文、匿名号或 #楼层。点字号按钮调整大小。在「我的」中可以重访或清空最近浏览的 40 篇话题。</p></details>
+<section id="about"><small>03　/　关于</small><h2>使用前想知道的事</h2>
+<details open><summary>如何浏览帖子里的图片？</summary><p>点缩略图进入大图，左右滑动切换，双击或双指缩放。站外 HTTPS 图片需点按后才会加载。编辑帖子时可插入 Markdown 图片链接，目前不提供相册上传。</p></details>
+<details><summary>新版阅读功能在哪里？</summary><p>打开话题，点放大镜搜索正文、匿名号或 #楼层。点字号按钮调整大小。在「我的」中可以重访或清空最近浏览的 40 篇话题。</p></details>
 <details><summary>校园工具会上传个人数据吗？</summary><p>安卓课表、模拟方案和绩点计算保存在本机。模拟排课不会向学校提交选课。卸载前请自行备份。</p></details>
 <details><summary>如何登录？</summary><p>按论坛提示使用校园邮箱或邀请码。统一认证开放后仅在校方页面输入密码，论坛不收集学校密码。</p></details>
 <details id="miniprogram"><summary>微信小程序与开源计划</summary><p>小程序尚未发布。查看 <a href="https://github.com/determine123/cdut-forum/blob/main/miniprogram/README.md">小程序进度</a> 或 <a href="https://github.com/determine123/cdut-forum/blob/main/docs/ROADMAP_MULTI_END.md">多端路线图</a>。</p></details></section></main>

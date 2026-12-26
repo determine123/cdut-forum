@@ -1,12 +1,14 @@
 /* 成理校内论坛 · 轻量网页端 Flow Service Worker
  * 策略：只缓存同源静态外壳资源；所有论坛数据接口与写接口强制走网络。 */
-const CACHE = 'cdut-flow-shell-v8';
+const CACHE = 'cdut-flow-shell-v9';
 const SHELL = [
   './',
   './index.html',
   './styles.css',
   './icons.js',
   './markdown.js',
+  './media.js',
+  './assets/mascot-512.png',
   './app.js',
   './sections.js',
   './tools.js',
@@ -34,7 +36,7 @@ function isDynamicRequest(pathname) {
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()),
+    caches.open(CACHE).then((cache) => cache.addAll(SHELL.map(path => new Request(path, { cache: 'reload' })))).then(() => self.skipWaiting()),
   );
 });
 
@@ -52,6 +54,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (isDynamicRequest(url.pathname)) return;
+  if (req.mode !== 'navigate' && !SHELL.some(path => url.href === new URL(path, self.location.href).href)) return;
 
   if (req.mode === 'navigate') {
     event.respondWith(

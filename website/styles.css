@@ -34,3 +34,11 @@ section,footer{padding:54px 0;border-bottom:1px solid var(--line)}
 details{border-bottom:1px solid var(--line);padding:18px 0}
 summary{font-weight:bold;cursor:pointer}
 @media(max-width:800px){.hero,.cards{grid-template-columns:1fr}.hero{padding-top:36px}nav{order:3;width:100%;justify-content:space-between;gap:6px}#theme{margin-left:auto}header{gap:10px}.stage img{left:-2%;width:24%}.actions{gap:10px}.primary{padding:12px 14px}.cards>div{padding:18px}.phone{transform:none}.choices button{padding-inline:16px}}
+
+.shots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,.48fr);gap:16px}
+.shots button{background:var(--panel);padding:10px;border:1px solid var(--line);border-radius:18px;cursor:zoom-in}
+.shots img{display:block;width:100%;height:clamp(160px,20vw,270px);object-fit:contain;margin-bottom:12px;border-radius:10px;background:var(--soft)}
+dialog{background:var(--panel);border:0;border-radius:16px;padding:12px;text-align:right}
+dialog::backdrop{background:#081817da}
+dialog img{display:block;max-width:86vw;max-height:74vh;object-fit:contain}
+@media(max-width:760px){.shots{grid-template-columns:1fr}.shots img{height:auto;max-height:300px}}

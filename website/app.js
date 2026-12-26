@@ -22,3 +22,15 @@ document.querySelector('#copy').onclick = async e => {
     setTimeout(() => btn.textContent = '复制地址', 1600);
   } catch { prompt('复制论坛地址', url); }
 };
+
+const gallery = document.querySelector('#screens dialog');
+document.querySelectorAll('.shots img').forEach(image => {
+  image.parentElement.onclick = () => {
+    const full = gallery.querySelector('img');
+    full.src = image.src;
+    full.alt = image.alt;
+    gallery.showModal();
+  };
+});
+gallery.querySelector('button').onclick = () => gallery.close();
+gallery.onclick = e => { if (e.target === gallery) gallery.close(); };

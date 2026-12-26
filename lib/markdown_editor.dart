@@ -82,6 +82,12 @@ class _MarkdownEditorState extends State<MarkdownEditor> {
                 button(Icons.format_list_bulleted, '列表', '- ', ''),
                 button(Icons.code, '代码', '`', '`'),
                 button(Icons.link, '链接', '[', '](https://)'),
+                button(
+                  Icons.add_photo_alternate_outlined,
+                  '图片链接',
+                  '![图片](',
+                  ')',
+                ),
               ],
             ),
           ),

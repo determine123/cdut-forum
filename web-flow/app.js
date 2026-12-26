@@ -347,11 +347,21 @@ async function loadCategories() {
   syncChrome();
 }
 
+let feedRevision = 0;
+let feedUnavailable = false;
 async function loadTopics() {
+  const revision = ++feedRevision;
+  feedUnavailable = false;
   try {
     if (state.query.trim()) {
       const json = await apiGet(`/search.json?q=${encodeURIComponent(state.query.trim())}`);
-      state.topics = json?.topics || [];
+      if (revision !== feedRevision) return;
+      state.topics = (json?.topics || []).filter(t =>
+        (!state.categoryId || state.categoryId === t.category_id) &&
+        (state.audience === 'all' || !t.audience || t.audience === 'all' || t.audience === state.audience));
+      const by = { active: 'last_posted_at', newest: 'created_at', likes: 'like_count', views: 'views' }[state.sort];
+      state.topics.sort((a,b) => ['likes', 'views'].includes(state.sort)
+        ? (b[by] || 0) - (a[by] || 0) : Date.parse(b[by] || b.created_at) - Date.parse(a[by] || a.created_at));
     } else {
       const params = new URLSearchParams();
       if (state.audience !== 'all') params.set('audience', state.audience);
@@ -359,9 +369,12 @@ async function loadTopics() {
       const qs = params.toString() ? `?${params.toString()}` : '';
       const path = state.categoryId ? `/c/${state.categoryId}/l/latest.json${qs}` : `/latest.json${qs}`;
       const json = await apiGet(path);
+      if (revision !== feedRevision) return;
       state.topics = json?.topic_list?.topics || [];
     }
   } catch {
+    if (revision !== feedRevision) return;
+    feedUnavailable = true;
     state.demoMode = true;
     const q = state.query.trim().toLowerCase();
     state.topics = DEMO_TOPICS.filter((t) => {
@@ -494,6 +507,7 @@ function renderTopicCard(t) {
   const cat = catById(t.category_id);
   const roleTag = t.author_role ? ROLE_MAP[t.author_role] : null;
   const saved = isBookmarked(t.id);
+  const excerpt = String(t.excerpt || '').replace(/!\[([^\]]*)\]\([^)]*(?:\)|$)/g, (_, alt) => '〔' + (alt || '图片') + '〕');
   return h('article', {
     class: `card topic-card${t.pinned ? ' is-pinned' : ''}`,
     role: 'button',
@@ -510,7 +524,7 @@ function renderTopicCard(t) {
     h('span', { style: 'margin-left:auto;' }, formatRelative(t.last_posted_at || t.created_at)),
   ),
   h('h2', { class: 'topic-title' }, t.title),
-  t.excerpt ? h('p', { class: 'topic-excerpt' }, t.excerpt) : null,
+  t.excerpt ? h('p', { class: 'topic-excerpt' }, excerpt) : null,
   Array.isArray(t.tags) && t.tags.length
     ? h('div', { class: 'topic-tags' }, ...t.tags.map((tag) => h('span', { class: 'tag' }, `# ${tag}`)))
     : null,
@@ -525,17 +539,19 @@ function renderTopicCard(t) {
 }
 
 async function renderFeed() {
-  els.view.replaceChildren(...skeletonList(3));
-  if (!state.categories.length) await loadCategories();
+  const loading = skeletonList(3);
+  els.view.replaceChildren(...loading);
+  if (!state.categories.length || feedUnavailable) await loadCategories();
   await loadTopics();
+  if (!loading[0].isConnected) return;
 
   const heroStrip = (!state.query && state.categoryId === null && state.audience === 'all')
     ? h('section', { class: 'hero-strip' },
       h('div', { class: 'hero-strip-left' },
         h('img', { src: 'assets/mascot-512.png', alt: '龙小砚', width: '48', height: '48' }),
         h('div', {},
-          h('h2', {}, '欢迎来到成理校内论坛'),
-          h('p', {}, '本科 · 研博 · 教职工 · 校友实名准入、匿名交流；集成了评课选课、成理传承与纯本地课表 GPA 工具。'),
+          h('h2', {}, '砚湖广场'),
+          h('p', {}, '找队友、问课程，聊聊校园里的新鲜事。'),
         ),
       ),
       h('div', { class: 'hero-strip-actions' },
@@ -548,22 +564,24 @@ async function renderFeed() {
   const searchInput = h('input', {
     id: 'feedSearchInput',
     type: 'search',
-    placeholder: '搜索话题标题、摘要或标签…（按 / 聚焦）',
+    placeholder: '搜话题、摘要或标签',
     value: state.query,
     'aria-label': '搜索话题',
   });
   let timer;
   const triggerSearch = async () => {
+    if (!searchInput.isConnected) return;
     state.query = searchInput.value;
     await loadTopics();
-    listHost.replaceChildren(...buildTopicList());
+    if (listHost.isConnected) listHost.replaceChildren(...buildTopicList());
   };
-  searchInput.addEventListener('input', () => {
+  searchInput.addEventListener('input', (e) => {
+    if (e.isComposing) return;
     clearTimeout(timer);
     timer = setTimeout(triggerSearch, 240);
   });
   searchInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { clearTimeout(timer); triggerSearch(); }
+    if (!e.isComposing && e.key === 'Enter') { clearTimeout(timer); triggerSearch(); }
   });
 
   const sortSel = h('select', { class: 'sort-select', 'aria-label': '话题排序' },
@@ -571,19 +589,15 @@ async function renderFeed() {
   );
   sortSel.addEventListener('change', async () => {
     state.sort = sortSel.value;
-    await loadTopics();
-    listHost.replaceChildren(...buildTopicList());
+    clearTimeout(timer);
+    await triggerSearch();
   });
 
   const controls = h('div', { class: 'feed-controls' },
     h('div', { class: 'search-bar' },
       icon('search', 16),
       searchInput,
-      state.query ? h('button', {
-        type: 'button',
-        class: 'search-clear',
-        onClick: async () => { searchInput.value = ''; state.query = ''; await renderFeed(); },
-      }, '清空') : null,
+
     ),
     sortSel,
   );
@@ -610,17 +624,43 @@ async function renderFeed() {
     ),
   );
 
+  const resetAll = () => {
+    state.query = '';
+    state.categoryId = null;
+    state.audience = 'all';
+    renderSideCats();
+    renderFeed();
+  };
+  let compact = false;
+  try { compact = localStorage.getItem('cdut-compact') === 'yes'; } catch {}
+  const density = h('button', {
+    type: 'button', class: 'chip',
+    onClick: () => {
+      compact = !compact;
+      try { localStorage.setItem('cdut-compact', compact ? 'yes' : 'no'); } catch {}
+      listHost.classList.toggle('compact', compact);
+      density.textContent = compact ? '显示摘要' : '精简列表';
+    },
+  }, compact ? '显示摘要' : '精简列表');
   function buildTopicList() {
+    const bar = h('div', { class: 'result-bar' },
+      h('span', { role: 'status' }, (state.query.trim() ? '匹配 ' : '') + state.topics.length + ' 篇话题'),
+      state.query || state.categoryId || state.audience !== 'all'
+        ? h('button', { type:'button', class:'chip', onClick:resetAll }, '重置筛选') : null,
+      density);
+    if (feedUnavailable) return [h('div', { class:'card state-box' }, '暂时无法获取最新话题',
+      h('button', { type:'button', class:'btn btn-ghost btn-sm', onClick:renderFeed }, '重新连接')),
+      ...state.topics.map(renderTopicCard)];
     if (!state.topics.length) {
-      return [h('div', { class: 'card state-box' },
+      return [bar, h('div', { class: 'card state-box' },
         h('span', {}, state.query.trim() ? '未找到匹配的话题' : '当前筛选下暂无话题'),
         h('button', { type: 'button', class: 'btn btn-primary btn-sm', onClick: () => ensureLoggedIn(openComposeModal) }, icon('plus', 15), '发第一条话题'),
       )];
     }
-    return state.topics.map(renderTopicCard);
+    return [bar, ...state.topics.map(renderTopicCard)];
   }
 
-  const listHost = h('div', { style: 'display:flex;flex-direction:column;gap:12px;' }, ...buildTopicList());
+  const listHost = h('div', { class: 'feed-results' + (compact ? ' compact' : '') }, ...buildTopicList());
   els.view.replaceChildren(...(heroStrip ? [heroStrip] : []), controls, filterStack, listHost);
 }
 
@@ -686,9 +726,21 @@ async function renderNotifications() {
   }));
 }
 
+function insertImageButton(input, edit) {
+  return h('button', { type: 'button', class: 'chip', onClick: () => {
+    edit.click();
+    const start = input.selectionStart;
+    const code = '![图片说明](https://)';
+    input.setRangeText(code, start, input.selectionEnd, 'end');
+    input.focus();
+    input.setSelectionRange(start + code.indexOf('https'), start + code.length - 1);
+    input.dispatchEvent(new Event('input'));
+  } }, '插入图片链接');
+}
+
 function scrollToFloor(postNum) {
   const target = document.getElementById(`post-${postNum}`);
-  if (!target) {
+  if (!target || target.hidden) {
     showToast(`#${postNum} 楼当前不在视图中`);
     return;
   }
@@ -702,6 +754,7 @@ async function renderTopic(id, scrollToBottom = false) {
   els.view.replaceChildren(...skeletonList(3));
   if (!state.categories.length) await loadCategories();
   const thread = await loadThread(id);
+  if (state.topicId !== id) return;
   if (!thread) {
     els.view.replaceChildren(h('div', { class: 'card state-box' },
       h('span', {}, '话题不存在或已移除'),
@@ -887,7 +940,8 @@ async function renderTopic(id, scrollToBottom = false) {
         h('div', { class: 'post-author' },
           makeAvatar(p.username || '匿', 28),
           h('span', {}, p.username || '匿名用户'),
-          isOp ? h('span', { class: 'op-pill' }, '楼主') : h('span', { class: 'floor-badge' }, `#${p.post_number}`),
+          p.username === opUser ? h('span', { class: 'op-pill' }, '楼主') : null,
+          h('span', { class: 'floor-badge' }, '#' + p.post_number),
           p.author_role ? h('span', { class: 'cat-pill' }, ROLE_MAP[p.author_role] || p.author_role) : null,
           p.reply_to_post_number
             ? h('button', {
@@ -949,7 +1003,7 @@ async function renderTopic(id, scrollToBottom = false) {
         h('h3', {}, state.session ? `匿名回复（${state.session.anonymousName} · ${state.session.roleLabel}）` : '参与回复'),
         replyTargetHost,
       ),
-      h('div', { class: 'editor-tabs' }, editTabBtn, prevTabBtn),
+      h('div', { class: 'editor-tabs' }, editTabBtn, prevTabBtn, insertImageButton(replyTextarea, editTabBtn)),
       replyTextarea,
       replyPreview,
       h('div', { class: 'reply-foot' },
@@ -961,9 +1015,40 @@ async function renderTopic(id, scrollToBottom = false) {
       ),
     );
 
+  const search = h('input', { type:'search', placeholder: '搜正文、匿名号或 #楼层', 'aria-label':'楼内搜索', id:'floorSearch' });
+  const countLabel = h('span', { role:'status', class:'floor-match' });
+  const font = h('select', { class:'sort-select', 'aria-label':'阅读字号' },
+    ...[14,15,17,20].map(n => h('option', { value:n }, '字号 ' + n)));
+  let stored = '15';
+  try { stored = localStorage.getItem('cdut-font'); } catch {}
+  font.value = ['14','15','17','20'].includes(stored) ? stored : '15';
+  const sizePosts = () => els.view.style.setProperty('--reading-size', font.value + 'px');
+  font.onchange = () => {
+    sizePosts();
+    try { localStorage.setItem('cdut-font',font.value); } catch {}
+  };
+  sizePosts();
+  const posts = opPost ? [opPost, ...replies] : replies;
+  const nodes = opPost ? [renderPostCard(opPost, true), ...replyNodes] : replyNodes;
+  search.oninput = () => {
+    const q = search.value.trim().toLowerCase();
+    let hits = 0;
+    posts.forEach((p,i) => {
+      const matches = q.startsWith('#') ? '#' + p.post_number === q :
+        [p.username,p.cooked || p.raw].join(' ').toLowerCase().includes(q);
+      nodes[i].hidden = !matches;
+      if (matches) hits++;
+    });
+    countLabel.textContent = !q ? '' : hits ? '匹配 ' + hits + ' 层' : '未找到匹配楼层';
+    if (!replies.length) replyNodes[0].hidden = !!q;
+  };
+  const readerBar = h('div', { class:'reader-bar' },
+    h('div', { class:'search-bar' }, icon('search',16), search),
+    font, countLabel);
   els.view.replaceChildren(
     head,
-    ...(opPost ? [renderPostCard(opPost, true)] : []),
+    readerBar,
+    ...(opPost ? [nodes[0]] : []),
     replyToolbar,
     ...replyNodes,
     replyBox,
@@ -1210,7 +1295,7 @@ async function openComposeModal() {
     h('div', { class: 'field' }, h('label', {}, '标签（可选）'), tagsInput),
     h('div', { class: 'field' },
       h('label', {}, h('span', {}, '正文（支持 Markdown）'), rawCount),
-      h('div', { class: 'editor-tabs' }, tabEdit, tabPrev),
+      h('div', { class: 'editor-tabs' }, tabEdit, tabPrev, insertImageButton(rawInput, tabEdit)),
       rawInput,
       previewBox,
     ),
@@ -1530,8 +1615,8 @@ window.addEventListener('keydown', (e) => {
   }
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !els.modalBackdrop.hidden) return;
-  if (e.key === '/' && state.topicId === null && state.courseId === null) {
-    const input = document.getElementById('feedSearchInput');
+  if (e.key === '/' && state.courseId === null) {
+    const input = document.getElementById(state.topicId === null ? 'feedSearchInput' : 'floorSearch');
     if (input) { e.preventDefault(); input.focus(); }
   } else if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();

@@ -1,8 +1,10 @@
 // 成理校内论坛 · 零 innerHTML 安全 DOM Markdown 渲染器
 // 支持：标题、引用块、无序/有序列表、围栏代码块、**加粗**、`行内代码`、安全 https:// 链接
 
+import { imageTile } from './media.js';
+
 function appendInline(parent, text) {
-  const tokenRe = /(\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)|(https:\/\/[^\s<>()]+))/g;
+  const tokenRe = /(\*\*([^*\n]+)\*\*|`([^`\n]+)`|!\[([^\]\n]*)\]\(([^\s)]+)\)|\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)|(https:\/\/[^\s<>()]+))/g;
   let lastIdx = 0;
   let m;
   while ((m = tokenRe.exec(text)) !== null) {
@@ -17,19 +19,21 @@ function appendInline(parent, text) {
       const code = document.createElement('code');
       code.textContent = m[3];
       parent.appendChild(code);
-    } else if (m[4] !== undefined && m[5] !== undefined) {
+    } else if (m[4] !== undefined) {
+      parent.appendChild(imageTile(m[5], m[4]));
+    } else if (m[6] !== undefined && m[7] !== undefined) {
       const a = document.createElement('a');
-      a.href = m[5];
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.textContent = m[4];
-      parent.appendChild(a);
-    } else if (m[6] !== undefined) {
-      const a = document.createElement('a');
-      a.href = m[6];
+      a.href = m[7];
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
       a.textContent = m[6];
+      parent.appendChild(a);
+    } else if (m[8] !== undefined) {
+      const a = document.createElement('a');
+      a.href = m[8];
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = m[8];
       parent.appendChild(a);
     }
     lastIdx = tokenRe.lastIndex;

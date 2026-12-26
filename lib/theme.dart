@@ -15,10 +15,18 @@ abstract final class CdutColors {
 }
 
 ThemeData buildCdutTheme(Brightness brightness) {
-  final scheme = ColorScheme.fromSeed(
-    seedColor: CdutColors.lake,
-    brightness: brightness,
-  ).copyWith(secondary: CdutColors.amber, tertiary: CdutColors.pine);
+  final scheme =
+      ColorScheme.fromSeed(
+        seedColor: CdutColors.lake,
+        brightness: brightness,
+      ).copyWith(
+        secondary: brightness == Brightness.dark
+            ? const Color(0xffffb780)
+            : CdutColors.amber,
+        tertiary: brightness == Brightness.dark
+            ? const Color(0xff8adac0)
+            : CdutColors.pine,
+      );
 
   final isDark = brightness == Brightness.dark;
   final base = ThemeData(
@@ -26,7 +34,7 @@ ThemeData buildCdutTheme(Brightness brightness) {
     colorScheme: scheme,
     brightness: brightness,
     scaffoldBackgroundColor: isDark
-        ? const Color(0xFF0F1418)
+        ? const Color(0xFF0F191A)
         : const Color(0xFFF6F8F8),
     visualDensity: VisualDensity.standard,
   );
@@ -35,15 +43,18 @@ ThemeData buildCdutTheme(Brightness brightness) {
     cardTheme: CardThemeData(
       elevation: 0,
       margin: EdgeInsets.zero,
-      color: isDark ? const Color(0xFF171E24) : Colors.white,
+      color: isDark ? const Color(0xFF182527) : Colors.white,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         side: BorderSide(
           color: isDark ? const Color(0x22FFFFFF) : const Color(0x14000000),
         ),
       ),
     ),
     chipTheme: base.chipTheme.copyWith(
+      selectedColor: scheme.primaryContainer,
+      backgroundColor: scheme.surface,
+      labelStyle: TextStyle(fontSize: 13, color: scheme.onSurface),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       side: BorderSide(
         color: isDark ? const Color(0x22FFFFFF) : const Color(0x14000000),

@@ -20,6 +20,12 @@ import 'models.dart';
 import 'theme.dart';
 import 'campus.dart';
 import 'planner.dart';
+import 'topic_card.dart';
+import 'reading_view.dart';
+import 'forum_media.dart';
+
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -113,6 +119,10 @@ class AppState extends ChangeNotifier {
     prefs?.remove(historyKey);
     notifyListeners();
   }
+
+  String? get mediaBase => _backend is DiscourseBackend
+      ? (_backend as DiscourseBackend).baseUrl
+      : null;
 
   String audience = 'all';
   String sort = 'active';
@@ -315,6 +325,15 @@ class _ForumShellState extends State<ForumShell> {
       },
       child: Scaffold(
         appBar: AppBar(
+          leading: _index == 0
+              ? Padding(
+                  padding: const EdgeInsets.only(left: 14),
+                  child: Image.asset(
+                    'assets/brand/mascot-512.png',
+                    cacheWidth: 104,
+                  ),
+                )
+              : null,
           title: Text(
             _titles[_index],
             style: const TextStyle(fontWeight: FontWeight.w700),
@@ -490,6 +509,22 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   final input = TextEditingController();
+  late bool compact = widget.state.prefs?.getBool('compactFeed') ?? false;
+  String? selectedTag;
+  bool savedOnly = false;
+
+  void resetFilters() {
+    input.clear();
+    widget.state.audience = 'all';
+    selectedTag = null;
+    savedOnly = false;
+    if (widget.categoryId != null) {
+      widget.onCategoryChanged(null);
+    } else {
+      _load();
+    }
+  }
+
   Timer? debounce;
   int generation = 0;
   List<ForumCategory> categories = [];
@@ -513,10 +548,14 @@ class _FeedPageState extends State<FeedPage> {
   @override
   void didUpdateWidget(FeedPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.categoryId != widget.categoryId) _load();
+    if (oldWidget.categoryId != widget.categoryId) {
+      selectedTag = null;
+      _load();
+    }
   }
 
   void _search(String value) {
+    selectedTag = null;
     debounce?.cancel();
     generation++;
     setState(() {
@@ -575,7 +614,12 @@ class _FeedPageState extends State<FeedPage> {
   @override
   Widget build(BuildContext context) {
     final visible = topics
-        .where((t) => t.visibleFor(widget.state.audience))
+        .where(
+          (t) =>
+              t.visibleFor(widget.state.audience) &&
+              (selectedTag == null || t.tags.contains(selectedTag)) &&
+              (!savedOnly || widget.state.bookmarks.containsKey(t.id)),
+        )
         .toList();
     const sorts = {
       'active': '最新回复',
@@ -592,144 +636,247 @@ class _FeedPageState extends State<FeedPage> {
         _ => b.lastPostedAt.compareTo(a.lastPostedAt),
       };
     });
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: TextField(
-            controller: input,
-            textInputAction: TextInputAction.search,
-            onChanged: _search,
-            onSubmitted: (_) => _load(),
-            decoration: InputDecoration(
-              hintText: '搜索话题',
-              prefixIcon: const Icon(Icons.search),
+    final cs = Theme.of(context).colorScheme;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 860),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: TextField(
+                controller: input,
+                textInputAction: TextInputAction.search,
+                onChanged: _search,
+                onSubmitted: (_) => _load(),
+                decoration: InputDecoration(
+                  hintText: '搜索话题',
+                  filled: true,
+                  fillColor: cs.surfaceContainer,
+                  border: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  prefixIcon: const Icon(Icons.search),
 
-              suffixIcon: input.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: '清空搜索',
-                      icon: const Icon(Icons.close),
-                      onPressed: () {
-                        input.clear();
-                        _search('');
-                      },
-                    ),
+                  suffixIcon: input.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清空搜索',
+                          icon: const Icon(Icons.close),
+                          onPressed: () {
+                            input.clear();
+                            _search('');
+                          },
+                        ),
+                ),
+              ),
             ),
-          ),
-        ),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: () => _load(refresh: true),
-            child: ListView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-              children: [
-                Row(
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: () => _load(refresh: true),
+                child: ListView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                   children: [
-                    Expanded(
-                      child: roleChips(
-                        {'all': '全部视角', ...roles},
-                        widget.state.audience,
-                        (v) {
-                          widget.state.audience = v;
-                          _load();
-                        },
-                      ),
-                    ),
-                    if (widget.state.backend case DiscourseBackend backend)
-                      IconButton(
-                        tooltip: '发布话题',
-                        icon: const Icon(Icons.edit_note),
-                        onPressed: categories.isEmpty
-                            ? null
-                            : () => compose(backend),
-                      ),
-                  ],
-                ),
-                _CategoryFilter(
-                  categories: categories,
-                  selected: widget.categoryId,
-                  onSelected: widget.onCategoryChanged,
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '共 ${visible.length} 个话题',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                    PopupMenuButton<String>(
-                      tooltip: '话题排序',
-                      initialValue: widget.state.sort,
-                      onSelected: (v) {
-                        widget.state.sort = v;
-                        _load();
-                      },
-                      itemBuilder: (_) => [
-                        for (final e in sorts.entries)
-                          PopupMenuItem(value: e.key, child: Text(e.value)),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final e in sorts.entries)
+                                  InkWell(
+                                    onTap: () {
+                                      if (widget.state.sort == e.key) return;
+                                      widget.state.sort = e.key;
+                                      _load();
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        4,
+                                        10,
+                                        4,
+                                        7,
+                                      ),
+                                      margin: const EdgeInsets.only(right: 14),
+                                      decoration: BoxDecoration(
+                                        border: Border(
+                                          bottom: BorderSide(
+                                            color: widget.state.sort == e.key
+                                                ? cs.primary
+                                                : Colors.transparent,
+                                            width: 3,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        e.value,
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: widget.state.sort == e.key
+                                              ? FontWeight.w800
+                                              : FontWeight.w500,
+                                          color: widget.state.sort == e.key
+                                              ? cs.primary
+                                              : cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (widget.state.backend case DiscourseBackend backend)
+                          IconButton.filled(
+                            tooltip: '发布话题',
+                            icon: const Icon(Icons.edit_outlined, size: 20),
+                            onPressed: categories.isEmpty
+                                ? null
+                                : () => compose(backend),
+                          ),
                       ],
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Row(
+                    ),
+                    const SizedBox(height: 6),
+                    _CategoryFilter(
+                      categories: categories,
+                      selected: widget.categoryId,
+                      onSelected: widget.onCategoryChanged,
+                    ),
+                    Row(
+                      children: [
+                        PopupMenuButton<String>(
+                          tooltip: '角色筛选',
+                          initialValue: widget.state.audience,
+                          onSelected: (v) {
+                            widget.state.audience = v;
+                            _load();
+                          },
+                          itemBuilder: (_) => [
+                            for (final e in {'all': '全部视角', ...roles}.entries)
+                              PopupMenuItem(value: e.key, child: Text(e.value)),
+                          ],
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Row(
+                              children: [
+                                Icon(Icons.tune, size: 18, color: cs.primary),
+                                const SizedBox(width: 4),
+                                Text(
+                                  roles[widget.state.audience] ?? '全部视角',
+                                  style: TextStyle(color: cs.primary),
+                                ),
+                                const Icon(Icons.expand_more, size: 16),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            '  ${visible.length} 篇',
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: savedOnly ? '显示全部话题' : '只看收藏',
+                          onPressed: () =>
+                              setState(() => savedOnly = !savedOnly),
+                          icon: Icon(
+                            savedOnly ? Icons.bookmark : Icons.bookmark_border,
+                            color: savedOnly ? cs.primary : cs.outline,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: compact ? '展开摘要' : '精简列表',
+                          icon: Icon(
+                            compact
+                                ? Icons.view_agenda_outlined
+                                : Icons.view_headline,
+                          ),
+                          onPressed: () {
+                            setState(() => compact = !compact);
+                            widget.state.prefs?.setBool('compactFeed', compact);
+                          },
+                        ),
+                      ],
+                    ),
+                    if (selectedTag != null)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: InputChip(
+                          label: Text('#$selectedTag'),
+                          onDeleted: () => setState(() => selectedTag = null),
+                        ),
+                      ),
+                    if (loading) const LinearProgressIndicator(),
+                    if (error != null)
+                      _Retry(error!, () => _load(refresh: true)),
+                    if (!loading && error == null && visible.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(36),
+                        child: Column(
                           children: [
-                            const Icon(Icons.sort, size: 18),
-                            const SizedBox(width: 5),
-                            Text(sorts[widget.state.sort]!),
-                            const Icon(Icons.arrow_drop_down),
+                            Icon(
+                              Icons.manage_search_rounded,
+                              size: 44,
+                              color: cs.outline,
+                            ),
+                            Text(savedOnly ? '当前筛选下没有收藏' : '没有匹配的话题，试试其他关键词'),
+                            TextButton(
+                              onPressed: resetFilters,
+                              child: const Text('清除所有筛选'),
+                            ),
                           ],
                         ),
                       ),
-                    ),
+                    for (final topic in visible) ...[
+                      TopicCard(
+                        key: ValueKey(topic.id),
+                        saved: widget.state.bookmarks.containsKey(topic.id),
+                        read: widget.state.recent.containsKey(topic.id),
+                        baseUrl: widget.state.mediaBase,
+                        compact: compact,
+                        onTag: (tag) => setState(() => selectedTag = tag),
+                        onSave: () => setState(
+                          () => widget.state.toggleSaved(topic.id, topic.title),
+                        ),
+                        topic: topic,
+                        category:
+                            categories
+                                .where((c) => c.id == topic.categoryId)
+                                .firstOrNull ??
+                            const ForumCategory(
+                              id: 0,
+                              name: '其他',
+                              slug: '',
+                              description: '',
+                              color: 0xff0e6f6b,
+                              topicCount: 0,
+                            ),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ThreadPage(
+                              state: widget.state,
+                              topicId: topic.id,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                   ],
                 ),
-                if (loading) const LinearProgressIndicator(),
-                if (error != null) _Retry(error!, () => _load(refresh: true)),
-                if (!loading && error == null && visible.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(36),
-                    child: Center(
-                      child: Text(
-                        input.text.trim().isEmpty
-                            ? '这个版块还没有话题'
-                            : '没有匹配的话题，试试其他关键词',
-                      ),
-                    ),
-                  ),
-                for (final topic in visible) ...[
-                  TopicCard(
-                    topic: topic,
-                    category:
-                        categories
-                            .where((c) => c.id == topic.categoryId)
-                            .firstOrNull ??
-                        const ForumCategory(
-                          id: 0,
-                          name: '其他',
-                          slug: '',
-                          description: '',
-                          color: 0xff0e6f6b,
-                          topicCount: 0,
-                        ),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            ThreadPage(state: widget.state, topicId: topic.id),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-              ],
+              ),
             ),
-          ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -804,143 +951,6 @@ class _CategoryFilter extends StatelessWidget {
   }
 }
 
-class TopicCard extends StatelessWidget {
-  const TopicCard({
-    super.key,
-    required this.topic,
-    required this.category,
-    required this.onTap,
-  });
-
-  final ForumTopic topic;
-  final ForumCategory category;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (topic.isPinned)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: Icon(
-                        Icons.push_pin_rounded,
-                        size: 15,
-                        color: scheme.secondary,
-                      ),
-                    ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Color(category.color).withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      category.name,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: Color(category.color),
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    formatRelative(topic.lastPostedAt),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                topic.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  height: 1.35,
-                ),
-              ),
-              if (topic.excerpt.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  topic.excerpt,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    height: 1.5,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Icon(
-                    Icons.face_rounded,
-                    size: 15,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    topic.author.anonymousName,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  if (topic.author.badge != null) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      topic.author.badge!,
-                      style: TextStyle(fontSize: 11.5, color: scheme.secondary),
-                    ),
-                  ],
-                  const Spacer(),
-                  _meta(Icons.chat_bubble_outline, topic.replyCount, scheme),
-                  const SizedBox(width: 10),
-                  _meta(Icons.favorite_border, topic.likeCount, scheme),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _meta(IconData icon, int value, ColorScheme scheme) {
-    return Row(
-      children: [
-        Icon(icon, size: 14, color: scheme.onSurfaceVariant),
-        const SizedBox(width: 3),
-        Text(
-          '$value',
-          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-        ),
-      ],
-    );
-  }
-}
-
 /// 话题详情：楼层阅读。
 class ThreadPage extends StatefulWidget {
   const ThreadPage({super.key, required this.state, required this.topicId});
@@ -957,13 +967,91 @@ class _ThreadPageState extends State<ThreadPage> {
   final counts = <int, int>{};
   final liked = <int, bool>{};
   bool onlyAuthor = false, descending = false;
-  String plain(String body) => body
-      .replaceAll(RegExp(r'<br\s*/?>|</p>', caseSensitive: false), '\n')
-      .replaceAll(RegExp(r'<[^>]+>'), '')
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&amp;', '&')
-      .trim();
+  String plain(String body) => previewText(body);
+  int? anchor;
+  int revision = 0;
+  void jump(int? number) {
+    setState(() {
+      anchor = number;
+      revision++;
+      if (number != null) {
+        searching = false;
+        query = '';
+        onlyAuthor = false;
+      }
+    });
+  }
+
+  Future<void> chooseFloor(List<ForumPost> posts) async {
+    final result = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          children: [
+            Text('跳转楼层', style: Theme.of(ctx).textTheme.titleLarge),
+            Expanded(
+              child: ListView.builder(
+                itemCount: posts.length,
+                itemBuilder: (_, i) {
+                  final p = posts[i];
+                  return ListTile(
+                    leading: Text('#${p.postNumber}'),
+                    title: Text(p.author.anonymousName),
+                    subtitle: Text(
+                      plain(p.body).isEmpty ? '图片' : plain(p.body),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () => Navigator.pop(ctx, p.postNumber),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && result != null) jump(result);
+  }
+
+  Future<void> follow(String? href) async {
+    final uri = Uri.tryParse(href ?? '');
+    if (uri == null ||
+        !['http', 'https'].contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      message(context, '暂不支持此链接');
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('在浏览器中打开？'),
+        scrollable: true,
+        content: SelectableText(uri.toString()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('打开'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      await attempt(context, () async {
+        if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+          throw const FormatException('无法打开链接');
+        }
+      });
+    }
+  }
+
   Future<void> like(DiscourseBackend api, ForumPost post) async {
     if (!liking.add(post.id)) return;
     await attempt(context, () async {
@@ -1003,6 +1091,10 @@ class _ThreadPageState extends State<ThreadPage> {
       setState(() {
         onlyAuthor = false;
         descending = true;
+        searching = false;
+        query = '';
+        anchor = null;
+        revision++;
         _future = api.thread(widget.topicId);
       });
     }
@@ -1055,6 +1147,8 @@ class _ThreadPageState extends State<ThreadPage> {
             icon: Icon(searching ? Icons.close : Icons.search),
             onPressed: () => setState(() {
               searching = !searching;
+              anchor = null;
+              revision++;
               query = '';
             }),
           ),
@@ -1141,194 +1235,311 @@ class _ThreadPageState extends State<ThreadPage> {
                   )
                   .toList();
           final scheme = Theme.of(context).colorScheme;
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-            children: [
-              Text(
-                thread.topic.title,
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  height: 1.3,
-                ),
+          final baseUrl = widget.state.mediaBase;
+          return ReadingView(
+            key: ValueKey((revision, query, onlyAuthor, descending)),
+            anchor: anchor,
+            floors: display.map((p) => p.postNumber).toList(),
+            onTop: () => jump(null),
+            onRefresh: () async {
+              try {
+                final updated = await loadThread();
+                if (mounted) {
+                  setState(() {
+                    counts.clear();
+                    liked.clear();
+                    _future = Future.value(updated);
+                  });
+                }
+              } catch (_) {
+                if (context.mounted) message(context, '刷新失败，已保留当前内容');
+              }
+            },
+            header: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (thread.topic.isPinned)
+                        const Icon(Icons.push_pin_rounded, size: 18),
+                      if (thread.topic.isLocked)
+                        const Icon(Icons.lock_outline, size: 18),
+                      for (final tag in thread.topic.tags)
+                        Text(
+                          '#$tag',
+                          style: TextStyle(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    thread.topic.title,
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      height: 1.3,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '${op ?? thread.topic.author.anonymousName} · ${formatRelative(thread.topic.createdAt)} · ${thread.topic.viewCount} 浏览',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (thread.posts.isNotEmpty)
+                        TextButton.icon(
+                          onPressed: () => chooseFloor(thread.posts),
+                          icon: const Icon(Icons.layers_outlined),
+                          label: Text('楼层 · ${thread.posts.length}'),
+                        ),
+                      if (widget.state.backend case DiscourseBackend api) ...[
+                        FilledButton.tonalIcon(
+                          onPressed: thread.topic.isLocked
+                              ? null
+                              : () => reply(api),
+                          icon: const Icon(Icons.reply),
+                          label: Text(thread.topic.isLocked ? '话题已锁定' : '匿名回复'),
+                        ),
+                        TextButton(
+                          onPressed: () =>
+                              flag(context, api, 'topic', widget.topicId),
+                          child: const Text('举报话题'),
+                        ),
+                      ] else
+                        const Text('离线演示 · 仅供阅读'),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (query.isNotEmpty)
+                    Text(
+                      display.isEmpty ? '未找到匹配楼层' : '匹配 ${display.length} 层',
+                    ),
+                  if (thread.posts.isEmpty) const Text('暂无楼层'),
+                ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                '${thread.topic.author.anonymousName} · ${formatRelative(thread.topic.createdAt)} · ${thread.posts.length} 楼',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (widget.state.backend case DiscourseBackend api)
-                Wrap(
+            ),
+            buildFloor: (index) {
+              final post = display[index];
+              final body = withoutForumImages(post.body);
+              final images = forumImages(post.body, baseUrl: baseUrl);
+              return Padding(
+                key: ValueKey(post.id),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    FilledButton.tonalIcon(
-                      onPressed: thread.topic.isLocked
-                          ? null
-                          : () => reply(api),
-                      icon: const Icon(Icons.reply),
-                      label: Text(thread.topic.isLocked ? '话题已锁定' : '匿名回复'),
-                    ),
-                    TextButton(
-                      onPressed: () =>
-                          flag(context, api, 'topic', widget.topicId),
-                      child: const Text('举报话题'),
-                    ),
-                  ],
-                )
-              else
-                const Text('离线演示 · 仅供阅读'),
-              const SizedBox(height: 12),
-              if (query.isNotEmpty)
-                Text(display.isEmpty ? '未找到匹配楼层' : '匹配 ${display.length} 层'),
-              if (thread.posts.isEmpty) const Text('暂无楼层'),
-              for (final post in display) ...[
-                if (post != display.first) const SizedBox(height: 2),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 6,
-                          runSpacing: 4,
+                    Card(
+                      color: anchor == post.postNumber
+                          ? scheme.primaryContainer.withValues(alpha: .42)
+                          : null,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              '#${post.postNumber}',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: scheme.primary,
-                              ),
-                            ),
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                Text(
+                                  '#${post.postNumber}',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.primary,
+                                  ),
+                                ),
 
-                            Text(
-                              '${post.author.anonymousName}${post.author.anonymousName == op ? " · 楼主" : ""}',
-                              style: const TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            if (post.author.badge != null)
-                              Padding(
-                                padding: const EdgeInsets.only(left: 6),
-                                child: Text(
-                                  post.author.badge!,
+                                Text(
+                                  '${post.author.anonymousName}${post.author.anonymousName == op ? " · 楼主" : ""}',
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (post.author.anonymousName ==
+                                    widget.state.session?.anonymousName)
+                                  Text(
+                                    '我',
+                                    style: TextStyle(
+                                      color: scheme.primary,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                if (post.author.badge != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(left: 6),
+                                    child: Text(
+                                      post.author.badge!,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: scheme.secondary,
+                                      ),
+                                    ),
+                                  ),
+
+                                Text(
+                                  formatRelative(post.createdAt),
                                   style: TextStyle(
                                     fontSize: 12,
-                                    color: scheme.secondary,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            if (byFloor[post.replyTo] case final quoted?)
+                              InkWell(
+                                onTap: () => jump(quoted.postNumber),
+                                child: Container(
+                                  width: double.infinity,
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: scheme.surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    '回复 #${quoted.postNumber} · ${quoted.author.anonymousName}\n${excerpt(plain(quoted.body))}',
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
                                   ),
                                 ),
                               ),
-
-                            Text(
-                              formatRelative(post.createdAt),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: scheme.onSurfaceVariant,
+                            if (body.isNotEmpty)
+                              SelectionArea(
+                                child:
+                                    body.contains(
+                                      RegExp(
+                                        r'[*#_~>`\[]|^[-+] ',
+                                        multiLine: true,
+                                      ),
+                                    )
+                                    ? MarkdownBody(
+                                        data: body,
+                                        softLineBreak: true,
+                                        imageBuilder: (_, _, alt) =>
+                                            Text(alt ?? '图片'),
+                                        onTapLink: (_, url, _) => follow(url),
+                                        styleSheet: MarkdownStyleSheet(
+                                          p: TextStyle(
+                                            fontSize: size,
+                                            height: 1.7,
+                                            color: scheme.onSurface,
+                                          ),
+                                          blockSpacing: 12,
+                                        ),
+                                      )
+                                    : Text(
+                                        plain(body),
+                                        style: TextStyle(
+                                          fontSize: size,
+                                          height: 1.7,
+                                        ),
+                                      ),
                               ),
-                            ),
+                            if (images.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: ForumMedia(
+                                  images: images,
+                                  baseUrl: baseUrl,
+                                ),
+                              ),
+                            if (body.isEmpty && images.isEmpty)
+                              const Text('图片地址不可用'),
+                            const SizedBox(height: 8),
+                            if (widget.state.backend case DiscourseBackend api)
+                              Wrap(
+                                children: [
+                                  IconButton(
+                                    tooltip: '举报楼层',
+                                    onPressed: () =>
+                                        flag(context, api, 'post', post.id),
+                                    icon: const Icon(Icons.flag_outlined),
+                                  ),
+                                  if (!thread.topic.isLocked)
+                                    IconButton(
+                                      tooltip: '回复楼层',
+                                      onPressed: () => reply(api, post),
+                                      icon: const Icon(Icons.reply),
+                                    ),
+                                  TextButton.icon(
+                                    onPressed: () => like(api, post),
+                                    icon: Icon(
+                                      (liked[post.id] ?? post.liked)
+                                          ? Icons.favorite
+                                          : Icons.favorite_border,
+                                    ),
+                                    label: Text(
+                                      '${counts[post.id] ?? post.likeCount}',
+                                    ),
+                                  ),
+                                ],
+                              )
+                            else
+                              Text('赞 ${post.likeCount}'),
                           ],
                         ),
-                        const SizedBox(height: 8),
-                        if (byFloor[post.replyTo] case final quoted?)
-                          Container(
-                            width: double.infinity,
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              '回复 #${quoted.postNumber} · ${quoted.author.anonymousName}\n${excerpt(plain(quoted.body))}',
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ),
-                        SelectionArea(
-                          child: Text(
-                            plain(post.body),
-                            style: TextStyle(fontSize: size, height: 1.7),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        if (widget.state.backend case DiscourseBackend api)
-                          Wrap(
-                            children: [
-                              IconButton(
-                                tooltip: '举报楼层',
-                                onPressed: () =>
-                                    flag(context, api, 'post', post.id),
-                                icon: const Icon(Icons.flag_outlined),
-                              ),
-                              if (!thread.topic.isLocked)
-                                IconButton(
-                                  tooltip: '回复楼层',
-                                  onPressed: () => reply(api, post),
-                                  icon: const Icon(Icons.reply),
-                                ),
-                              TextButton.icon(
-                                onPressed: () => like(api, post),
-                                icon: Icon(
-                                  (liked[post.id] ?? post.liked)
-                                      ? Icons.favorite
-                                      : Icons.favorite_border,
-                                ),
-                                label: Text(
-                                  '${counts[post.id] ?? post.likeCount}',
-                                ),
-                              ),
-                            ],
-                          )
-                        else
-                          Text('赞 ${post.likeCount}'),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-                if (post == display.first) ...[
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        '回复 ${replies.length}',
-                        style: Theme.of(context).textTheme.titleSmall,
+                    if (post == display.first && query.isEmpty) ...[
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            '回复 ${replies.length}',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                          FilterChip(
+                            label: const Text('只看楼主'),
+                            selected: onlyAuthor,
+                            onSelected: (v) => setState(() => onlyAuthor = v),
+                          ),
+                          ActionChip(
+                            avatar: Icon(
+                              descending
+                                  ? Icons.arrow_downward
+                                  : Icons.arrow_upward,
+                              size: 16,
+                            ),
+                            label: Text(descending ? '倒序' : '正序'),
+                            onPressed: () =>
+                                setState(() => descending = !descending),
+                          ),
+                        ],
                       ),
-                      FilterChip(
-                        label: const Text('只看楼主'),
-                        selected: onlyAuthor,
-                        onSelected: (v) => setState(() => onlyAuthor = v),
-                      ),
-                      ActionChip(
-                        avatar: Icon(
-                          descending
-                              ? Icons.arrow_downward
-                              : Icons.arrow_upward,
-                          size: 16,
+                      if (replies.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(onlyAuthor ? '楼主暂未补充回复' : '还没有回复'),
                         ),
-                        label: Text(descending ? '倒序' : '正序'),
-                        onPressed: () =>
-                            setState(() => descending = !descending),
-                      ),
                     ],
-                  ),
-                  if (replies.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(onlyAuthor ? '楼主暂未补充回复' : '还没有回复'),
-                    ),
-                ],
-                const SizedBox(height: 10),
-              ],
-            ],
+                    const SizedBox(height: 10),
+                  ],
+                ),
+              );
+            },
           );
         },
       ),
