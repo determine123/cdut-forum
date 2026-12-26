@@ -15,7 +15,7 @@ ENV NODE_ENV=production \
 COPY --chown=node:node server/server.mjs ./server/server.mjs
 COPY --chown=node:node ${WEB_SRC} ./web
 
-RUN test -f /app/web/index.html
+RUN test -f /app/web/index.html && mkdir -p /data && chown node:node /data
 
 USER node
 

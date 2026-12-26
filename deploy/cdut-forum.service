@@ -13,18 +13,27 @@ Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
 Environment=PORT=4190
 Environment=WEB_ROOT=/opt/cdut-forum/web-flow
+Environment=DATA_FILE=/var/lib/cdut-forum/data.json
 EnvironmentFile=-/etc/cdut-forum.env
 ExecStart=/usr/bin/env node /opt/cdut-forum/server/server.mjs
 Restart=on-failure
 RestartSec=3
 
-# 加固
+# 资源上限（避免挤压同机其他服务）
+MemoryHigh=96M
+MemoryMax=160M
+CPUQuota=25%
+TasksMax=32
+
+# 加固 + 仅开放持久化目录写权限
+StateDirectory=cdut-forum
+StateDirectoryMode=0750
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadOnlyPaths=/opt/cdut-forum
-LimitNOFILE=65536
+LimitNOFILE=4096
 
 StandardOutput=journal
 StandardError=journal

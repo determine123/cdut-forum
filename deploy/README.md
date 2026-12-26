@@ -7,9 +7,9 @@
 - **可选切回 Flutter Web**：如需托管 `build/web/`，先在装有 Flutter 的机器构建并上传 `build/web/`，再在 `deploy/.env` 中设置 `WEB_SRC=build/web` 或传参 `--web-dir build/web`。
 
 > **重要合规与过渡期边界**
-> - 当前 `server/server.mjs` 仍为过渡期内存实现：重启会清空会话与待校验验证码；邮箱验证码打印在服务端日志中（未接 SMTP）；不保存统一身份认证密码；对外仅返回匿名号。
-> - **对外开放前请务必知晓**：当前 `server/server.mjs` 存在未鉴权的演示接口 `POST /auth/invite/reset`，且未设置 `CDUT_INVITE_CODE` 时默认使用演示邀请码 `CDUT-2026-DEMO`。面向真实用户开放前，请先在 `deploy/.env` / `/etc/cdut-forum.env` 中设置随机 `CDUT_INVITE_CODE`，并在后续业务逻辑迭代中移除或保护 `/auth/invite/reset`。
-> - 校园邮箱白名单保持 `@stu.cdut.edu.cn` / `@cdut.edu.cn`。
+> - 服务端已支持原子 JSON 持久化（`DATA_FILE`，systemd 通过 `StateDirectory=cdut-forum` 写入 `/var/lib/cdut-forum/data.json`），重启保留话题、楼层、会话、点赞、举报与已用邀请码哈希；持久化文件**不保存明文密码、不保存明文邮箱、不保存明文邀请码**。
+> - 生产模式（`NODE_ENV=production`）已默认**禁用** `POST /auth/invite/reset`（返回 `403`），并内置基础防刷限流；邮箱验证码当前仍打印在服务端日志（待接入 SMTP）。
+> - 请在 `deploy/.env` / `/etc/cdut-forum.env` 中配置随机 `CDUT_INVITE_CODE`（支持逗号分隔多个一次性邀请码）；校园邮箱白名单保持 `@stu.cdut.edu.cn` / `@cdut.edu.cn`。
 
 ## 1. 方式 A：Docker Compose 部署（推荐）
 

@@ -1,6 +1,6 @@
 /* 成理校内论坛 · 轻量网页端 Flow Service Worker
- * 策略：只缓存同源静态外壳资源；所有论坛数据接口与认证接口强制走网络。 */
-const CACHE = 'cdut-flow-shell-v1';
+ * 策略：只缓存同源静态外壳资源；所有论坛数据接口与写接口强制走网络。 */
+const CACHE = 'cdut-flow-shell-v2';
 const SHELL = [
   './',
   './index.html',
@@ -15,12 +15,14 @@ const API_PATHS = new Set([
   '/latest.json',
   '/search.json',
   '/notifications.json',
+  '/topics',
+  '/reports',
 ]);
 
 function isDynamicRequest(pathname) {
   if (pathname.startsWith('/api/') || pathname === '/api') return true;
   if (pathname.startsWith('/auth/')) return true;
-  if (pathname.startsWith('/c/') || pathname.startsWith('/t/')) return true;
+  if (pathname.startsWith('/c/') || pathname.startsWith('/t/') || pathname.startsWith('/posts/')) return true;
   if (API_PATHS.has(pathname)) return true;
   return false;
 }
@@ -46,7 +48,6 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (isDynamicRequest(url.pathname)) return;
 
-  // 页面导航网络优先，离线回退外壳
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
@@ -62,7 +63,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 静态资源：缓存优先 + 后台更新
   event.respondWith(
     caches.match(req).then((cached) => {
       const net = fetch(req)

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>成理校内论坛</title>
-  <meta name="description" content="成都理工大学校内社区：信息流阅读、版块导览、校园邮箱验证码与校友邀请码准入、匿名发帖。">
+  <meta name="description" content="成都理工大学校内社区：信息流阅读、版块导览、匿名发帖回帖、校园邮箱验证码与校友邀请码准入。">
   <meta name="theme-color" content="#0E6F6B">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -22,10 +22,11 @@
         <img src="assets/icon-192.png" alt="" width="30" height="30" class="brand-logo">
         <span class="brand-text">成理论坛</span>
       </a>
+      <button class="btn btn-primary btn-block" id="railComposeBtn" type="button">+ 发新帖</button>
       <nav class="rail-nav" id="railNav"></nav>
       <div class="rail-foot">
         <button class="theme-chip" id="railThemeBtn" type="button" aria-label="切换主题">主题：浅色</button>
-        <p class="rail-note">非官方 · 已获学校授权<br>对外仅显示匿名号</p>
+        <p class="rail-note">快捷键：<code>/</code> 搜索 · <code>N</code> 发帖<br>非官方 · 对外仅显示匿名号</p>
       </div>
     </aside>
 
@@ -39,6 +40,7 @@
         </div>
         <div class="topbar-right">
           <span class="mode-badge" id="modeBadge" hidden>离线演示</span>
+          <button class="btn btn-primary btn-sm" id="topbarComposeBtn" type="button">+ 发帖</button>
           <button class="icon-btn" id="refreshBtn" type="button" aria-label="刷新" title="刷新">↻</button>
           <button class="icon-btn" id="themeBtn" type="button" aria-label="切换浅色或深色" title="切换主题">◐</button>
         </div>
@@ -70,7 +72,7 @@
     <nav class="tabbar" id="tabbar" aria-label="底部导航"></nav>
   </div>
 
-  <!-- 通用弹窗：准入登录 / 规则与隐私说明 -->
+  <!-- 通用弹窗：发新帖 / 准入登录 / 举报 / 规则与隐私说明 -->
   <div class="modal-backdrop" id="modalBackdrop" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-head">

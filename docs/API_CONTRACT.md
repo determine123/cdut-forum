@@ -1,0 +1,46 @@
+# 后端 HTTP API 契约（网页端 / Android 端 / 小程序端共用）
+
+> 适用版本：`server/server.mjs` `v0.10.0`（与 Discourse 读接口同构，零依赖持久化版）。
+> 公网过渡地址：`http://43.167.191.196:8190`（后续绑定域名后切 `https://<SERVER_NAME>`）。
+
+## 认证头约定
+
+所有需要登录态的写接口与可选读增强接口支持任一 Header：
+
+- `Authorization: Bearer <token>`（推荐）
+- `X-Session-Token: <token>`
+
+未登录调用写接口统一返回 `401 { "error": "..." }`；触发限流统一返回 `429 { "error": "..." }`。
+
+## 1. 健康检查与读接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/v1/health` | 返回 `{ ok, service, version, persistence, auth, features, counts }` |
+| `GET` | `/categories.json` | 返回 `{ category_list: { categories: [...] } }` |
+| `GET` | `/latest.json` | 置顶优先 + 按 `last_posted_at` 倒序，返回 `{ topic_list: { topics: [...] } }` |
+| `GET` | `/c/:id/l/latest.json` | 按版块筛选，返回 `{ topic_list: { topics: [...] } }` |
+| `GET` | `/t/:id.json` | 返回话题 + `post_stream.posts`；带会话 Header 时每楼附加 `liked_by_me: boolean` |
+| `GET` | `/search.json?q=...` | 搜索标题/摘要/标签，返回 `{ topics: [...] }` |
+| `GET` | `/notifications.json?recent=true` | 返回最近动态 `{ notifications: [...] }` |
+
+## 2. 准入与会话接口
+
+| 方法 | 路径 | 请求体 | 响应 |
+| --- | --- | --- | --- |
+| `POST` | `/auth/email/request` | `{ email }` | `200 { ok: true, sent: true, expiresInSeconds: 600 }`（仅 `@stu.cdut.edu.cn` / `@cdut.edu.cn`，60s 冷却） |
+| `POST` | `/auth/email/verify` | `{ email, code }` | `200 { ok: true, token, anonymousName }` |
+| `POST` | `/auth/invite/verify` | `{ code }` | `200 { ok: true, token, anonymousName }`（一次性，重复使用返回 `409`） |
+| `GET` | `/auth/me` | 无（带认证头） | `200 { ok: true, authenticated: true, anonymousName }` 或 `{ ok: true, authenticated: false }` |
+| `POST` | `/auth/logout` | 无（带认证头） | `200 { ok: true }` |
+
+> 安全说明：`POST /auth/invite/reset` 仅在本地非生产模式下可用；`NODE_ENV=production` 时固定返回 `403`。
+
+## 3. 社区写接口（需登录会话）
+
+| 方法 | 路径 | 请求体 | 成功响应 |
+| --- | --- | --- | --- |
+| `POST` | `/topics` | `{ title, category_id, raw, tags? }` | `201 { ok: true, topic, post }`（标题 3–120 字，正文 2–5000 字，最多 5 个标签） |
+| `POST` | `/t/:id/posts` | `{ raw, reply_to_post_number? }` | `201 { ok: true, post, topic }`（正文 1–5000 字，自动生成回复通知） |
+| `POST` | `/posts/:id/like` | `{}` | `200 { ok: true, post_id, liked, like_count }`（幂等切换点赞/取消点赞） |
+| `POST` | `/reports` | `{ target_type: "topic"|"post", target_id, reason }` | `201 { ok: true, id }`（原因 2–300 字，写入持久化举报队列） |

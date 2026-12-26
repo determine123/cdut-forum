@@ -1,9 +1,10 @@
-// 成理校内论坛 · 轻量网页端 Flow（零构建、同源直连 Discourse 同构 API）
-// 原则：不保存统一身份认证密码；对外仅显示匿名号；接口不可达时降级离线演示并明确标注。
+// 成理校内论坛 · 网页端 Flow（电脑 + 手机自适应，零构建、同源直连）
+// 原则：不保存统一身份认证密码；对外仅显示匿名号；所有动态内容纯文本渲染防 XSS。
 
 const CAMPUS_DOMAINS = new Set(['stu.cdut.edu.cn', 'cdut.edu.cn']);
 const SESSION_KEY = 'cdut-flow-session';
 const THEME_KEY = 'cdut-flow-theme';
+const TOPIC_DRAFT_KEY = 'cdut-flow-draft-topic';
 
 const NAV_ITEMS = [
   { id: 'feed', label: '发现', icon: '◈', hash: '#/feed' },
@@ -12,7 +13,6 @@ const NAV_ITEMS = [
   { id: 'profile', label: '我的', icon: '◎', hash: '#/profile' },
 ];
 
-// 离线演示兜底数据（仅在后端不可达或本地直接双击打开时启用）
 const DEMO_CATEGORIES = [
   { id: 1, name: '校园生活', slug: 'campus-life', description: '食堂、宿舍、图书馆与那些说不完的成理日常', color: '#B42318', topic_count: 42 },
   { id: 2, name: '地学与自然', slug: 'geo-nature', description: '马门溪龙、地质锤、成都自然博物馆', color: '#1F6B4A', topic_count: 28 },
@@ -44,7 +44,6 @@ const DEMO_NOTIFS = [
   { id: 303, notification_type: 7, topic_id: 0, data: { display_username: '系统', original_post_excerpt: '欢迎来到成理校内论坛，请先阅读社区规则与隐私政策。' }, created_at: '2026-12-24T09:00:00Z', read: false },
 ];
 
-// 可选：通过 URL 参数 ?api=https://... 覆盖 API 基址；默认留空走当前站点同源
 const queryApi = new URLSearchParams(window.location.search).get('api');
 const API_BASE = queryApi ? queryApi.replace(/\/+$/, '') : '';
 
@@ -59,6 +58,7 @@ const state = {
   demoMode: window.location.protocol === 'file:',
   session: loadSession(),
   theme: loadTheme(),
+  replyTarget: null, // { postNumber, username }
 };
 
 const els = {
@@ -67,6 +67,8 @@ const els = {
   tabbar: document.getElementById('tabbar'),
   sideCats: document.getElementById('sideCats'),
   sideLoginBtn: document.getElementById('sideLoginBtn'),
+  railComposeBtn: document.getElementById('railComposeBtn'),
+  topbarComposeBtn: document.getElementById('topbarComposeBtn'),
   topbarTitle: document.getElementById('topbarTitle'),
   topbarLogo: document.getElementById('topbarLogo'),
   backBtn: document.getElementById('backBtn'),
@@ -139,7 +141,7 @@ function showToast(msg) {
   els.toast.textContent = msg;
   els.toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { els.toast.hidden = true; }, 2200);
+  toastTimer = setTimeout(() => { els.toast.hidden = true; }, 2400);
 }
 
 function isCampusEmail(email) {
@@ -164,17 +166,22 @@ function safeColor(raw) {
 }
 
 function stripTags(raw) {
-  // 服务端当前返回纯文本；未来切换 Discourse cooked HTML 时仅提取可读纯文本防 XSS
   const div = document.createElement('div');
   div.textContent = String(raw || '');
   return div.textContent;
 }
 
+function authHeaders(extra = {}) {
+  const headers = { Accept: 'application/json', ...extra };
+  if (state.session?.token) {
+    headers.Authorization = `Bearer ${state.session.token}`;
+  }
+  return headers;
+}
+
 async function apiGet(path) {
   if (window.location.protocol === 'file:') throw new Error('offline');
-  const headers = { Accept: 'application/json' };
-  if (state.session?.token) headers['X-Session-Token'] = state.session.token;
-  const res = await fetch(`${API_BASE}${path}`, { headers, cache: 'no-store' });
+  const res = await fetch(`${API_BASE}${path}`, { headers: authHeaders(), cache: 'no-store' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   state.demoMode = false;
   return res.json();
@@ -183,13 +190,41 @@ async function apiGet(path) {
 async function apiPost(path, payload) {
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(payload),
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload || {}),
   });
   let data = {};
   try { data = await res.json(); } catch {}
-  if (!res.ok) throw new Error(data.error || `请求失败（HTTP ${res.status}）`);
+  if (res.status === 401 && state.session) {
+    saveSession(null);
+  }
+  if (!res.ok) {
+    const err = new Error(data.error || `请求失败（HTTP ${res.status}）`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
+}
+
+async function verifyStoredSession() {
+  if (!state.session || window.location.protocol === 'file:') return;
+  try {
+    const data = await apiGet('/auth/me');
+    if (data && data.authenticated === false) {
+      saveSession(null);
+      showToast('登录态已过期，请重新登录');
+    } else if (data && data.anonymousName && data.anonymousName !== state.session.anonymousName) {
+      saveSession({ token: state.session.token, anonymousName: data.anonymousName });
+    }
+  } catch {}
+}
+
+function skeletonList(count = 3) {
+  return Array.from({ length: count }, () => h('div', { class: 'card skeleton-card' },
+    h('div', { class: 'sk-line w-40' }),
+    h('div', { class: 'sk-line w-85' }),
+    h('div', { class: 'sk-line w-65' }),
+  ));
 }
 
 async function loadCategories() {
@@ -297,6 +332,18 @@ function syncChrome() {
   renderNav();
 }
 
+function ensureLoggedIn(afterLogin) {
+  if (state.demoMode) {
+    showToast('离线演示模式不支持写入，请连接线上服务端');
+    return;
+  }
+  if (state.session) {
+    afterLogin();
+    return;
+  }
+  openLoginModal(afterLogin);
+}
+
 function renderTopicCard(t) {
   const cat = catById(t.category_id);
   return h('article', {
@@ -329,13 +376,14 @@ function renderTopicCard(t) {
 }
 
 async function renderFeed() {
-  els.view.replaceChildren(h('div', { class: 'state-box' }, '加载信息流…'));
+  els.view.replaceChildren(...skeletonList(3));
   if (!state.categories.length) await loadCategories();
   await loadTopics();
 
   const searchInput = h('input', {
+    id: 'feedSearchInput',
     type: 'search',
-    placeholder: '搜索标题、摘要或标签…',
+    placeholder: '搜索标题、摘要或标签…（按 / 快捷聚焦）',
     value: state.query,
     'aria-label': '搜索话题',
   });
@@ -378,7 +426,10 @@ async function renderFeed() {
 
   function buildTopicList() {
     if (!state.topics.length) {
-      return [h('div', { class: 'card state-box' }, state.query.trim() ? '未找到匹配的话题' : '该版块暂无话题')];
+      return [h('div', { class: 'card state-box' },
+        h('span', {}, state.query.trim() ? '未找到匹配的话题' : '该版块暂无话题'),
+        h('button', { type: 'button', class: 'btn btn-primary btn-sm', onClick: () => ensureLoggedIn(openComposeModal) }, '+ 发第一条话题'),
+      )];
     }
     return state.topics.map(renderTopicCard);
   }
@@ -388,7 +439,7 @@ async function renderFeed() {
 }
 
 async function renderCategories() {
-  els.view.replaceChildren(h('div', { class: 'state-box' }, '加载版块…'));
+  els.view.replaceChildren(...skeletonList(2));
   await loadCategories();
   const grid = h('div', { class: 'cat-grid' }, ...state.categories.map((c) => h('button', {
     type: 'button',
@@ -409,7 +460,7 @@ async function renderCategories() {
 }
 
 async function renderNotifications() {
-  els.view.replaceChildren(h('div', { class: 'state-box' }, '加载消息…'));
+  els.view.replaceChildren(...skeletonList(2));
   await loadNotifications();
   if (!state.notifications.length) {
     els.view.replaceChildren(h('div', { class: 'card state-box' }, '暂无新消息'));
@@ -431,46 +482,193 @@ async function renderNotifications() {
   }));
 }
 
-async function renderTopic(id) {
-  els.view.replaceChildren(h('div', { class: 'state-box' }, '加载楼层…'));
+async function renderTopic(id, scrollToBottom = false) {
+  state.replyTarget = null;
+  els.view.replaceChildren(...skeletonList(3));
   if (!state.categories.length) await loadCategories();
   const thread = await loadThread(id);
   if (!thread) {
-    els.view.replaceChildren(h('div', { class: 'card state-box' }, '话题不存在或已移除'));
+    els.view.replaceChildren(h('div', { class: 'card state-box' },
+      h('span', {}, '话题不存在或已移除'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => { window.location.hash = '#/feed'; } }, '返回发现流'),
+    ));
     return;
   }
   const cat = catById(thread.category_id);
   const posts = thread?.post_stream?.posts || [];
+  const draftKey = `cdut-flow-draft-reply-${id}`;
+
   const head = h('section', { class: 'card thread-head' },
-    h('div', { class: 'topic-top' },
-      thread.pinned ? h('span', { class: 'pin-pill' }, '置顶') : null,
-      cat ? h('span', { class: 'cat-pill' }, h('span', { class: 'cat-dot', style: `background:${safeColor(cat.color)}` }), cat.name) : null,
-      h('span', {}, `浏览 ${thread.views ?? 0}`),
-      h('span', {}, `回复 ${thread.reply_count ?? 0}`),
+    h('div', { class: 'thread-head-top' },
+      h('div', { class: 'topic-top' },
+        thread.pinned ? h('span', { class: 'pin-pill' }, '置顶') : null,
+        cat ? h('span', { class: 'cat-pill' }, h('span', { class: 'cat-dot', style: `background:${safeColor(cat.color)}` }), cat.name) : null,
+        h('span', {}, `浏览 ${thread.views ?? 0}`),
+        h('span', {}, `回复 ${thread.reply_count ?? 0}`),
+      ),
+      h('button', {
+        type: 'button',
+        class: 'act-btn',
+        onClick: () => ensureLoggedIn(() => openReportModal('topic', thread.id, `话题《${thread.title}》`)),
+      }, '举报话题'),
     ),
     h('h2', {}, thread.title || '未命名话题'),
     Array.isArray(thread.tags) && thread.tags.length
       ? h('div', { class: 'topic-tags' }, ...thread.tags.map((tag) => h('span', { class: 'tag' }, `# ${tag}`)))
       : null,
   );
+
+  // 回复框控件（提前创建以便楼层按钮直接聚焦并带入引用）
+  const replyTargetHost = h('span');
+  const replyTextarea = h('textarea', {
+    placeholder: state.session ? `以 ${state.session.anonymousName} 匿名回复…（Ctrl+Enter 发送）` : '登录后可参与匿名回复…',
+    'aria-label': '回复内容',
+  });
+  try {
+    const savedReply = localStorage.getItem(draftKey);
+    if (savedReply) replyTextarea.value = savedReply;
+  } catch {}
+  replyTextarea.addEventListener('input', () => {
+    try {
+      if (replyTextarea.value) localStorage.setItem(draftKey, replyTextarea.value);
+      else localStorage.removeItem(draftKey);
+    } catch {}
+    replyCounter.textContent = `${replyTextarea.value.length} / 5000`;
+  });
+
+  const replyCounter = h('span', {}, `${replyTextarea.value.length} / 5000`);
+  const replySubmitBtn = h('button', { type: 'button', class: 'btn btn-primary btn-sm' }, '发送回复');
+
+  function syncReplyTarget() {
+    if (!state.replyTarget) {
+      replyTargetHost.replaceChildren();
+      return;
+    }
+    replyTargetHost.replaceChildren(h('span', { class: 'reply-target-pill' },
+      `回复 #${state.replyTarget.postNumber} ${state.replyTarget.username}`,
+      h('button', {
+        type: 'button',
+        'aria-label': '取消引用楼层',
+        onClick: () => { state.replyTarget = null; syncReplyTarget(); },
+      }, '×'),
+    ));
+  }
+
+  async function submitReply() {
+    const raw = replyTextarea.value.trim();
+    if (!raw) {
+      showToast('请输入回复内容');
+      replyTextarea.focus();
+      return;
+    }
+    if (raw.length > 5000) {
+      showToast('回复内容不能超过 5000 字');
+      return;
+    }
+    ensureLoggedIn(async () => {
+      replySubmitBtn.disabled = true;
+      try {
+        await apiPost(`/t/${id}/posts`, {
+          raw,
+          reply_to_post_number: state.replyTarget ? state.replyTarget.postNumber : undefined,
+        });
+        replyTextarea.value = '';
+        try { localStorage.removeItem(draftKey); } catch {}
+        state.replyTarget = null;
+        showToast('回复已发布');
+        await renderTopic(id, true);
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        replySubmitBtn.disabled = false;
+      }
+    });
+  }
+
+  replySubmitBtn.addEventListener('click', submitReply);
+  replyTextarea.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      submitReply();
+    }
+  });
+
   const postCards = posts.length
-    ? posts.map((p) => h('article', { class: 'card post-card' },
-      h('div', { class: 'post-head' },
-        h('div', { class: 'post-author' },
-          h('span', { class: 'floor-badge' }, `#${p.post_number}`),
-          h('span', {}, p.username || '匿名用户'),
+    ? posts.map((p) => {
+      let liked = Boolean(p.liked_by_me);
+      let count = p.like_count ?? 0;
+      const likeBtn = h('button', {
+        type: 'button',
+        class: `act-btn${liked ? ' liked' : ''}`,
+        onClick: () => ensureLoggedIn(async () => {
+          likeBtn.disabled = true;
+          try {
+            const res = await apiPost(`/posts/${p.id}/like`, {});
+            liked = Boolean(res.liked);
+            count = res.like_count ?? count;
+            likeBtn.className = `act-btn${liked ? ' liked' : ''}`;
+            likeBtn.textContent = `${liked ? '♥' : '♡'} 赞 ${count}`;
+          } catch (e) {
+            showToast(e.message);
+          } finally {
+            likeBtn.disabled = false;
+          }
+        }),
+      }, `${liked ? '♥' : '♡'} 赞 ${count}`);
+
+      return h('article', { class: 'card post-card', id: `post-${p.post_number}` },
+        h('div', { class: 'post-head' },
+          h('div', { class: 'post-author' },
+            h('span', { class: 'floor-badge' }, `#${p.post_number}`),
+            h('span', {}, p.username || '匿名用户'),
+            p.reply_to_post_number ? h('span', { class: 'reply-ref' }, `↩ 回复 #${p.reply_to_post_number}`) : null,
+          ),
+          h('span', {}, formatRelative(p.created_at)),
         ),
-        h('span', {}, formatRelative(p.created_at)),
-      ),
-      h('p', { class: 'post-body' }, stripTags(p.cooked || p.raw || '')),
-      h('div', { class: 'post-foot' }, `赞 ${p.like_count ?? 0}`),
-    ))
+        h('p', { class: 'post-body' }, stripTags(p.cooked || p.raw || '')),
+        h('div', { class: 'post-actions' },
+          likeBtn,
+          h('button', {
+            type: 'button',
+            class: 'act-btn',
+            onClick: () => {
+              state.replyTarget = { postNumber: p.post_number, username: p.username || '匿名用户' };
+              syncReplyTarget();
+              replyTextarea.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              replyTextarea.focus();
+            },
+          }, '回复'),
+          h('button', {
+            type: 'button',
+            class: 'act-btn act-btn-quiet',
+            onClick: () => ensureLoggedIn(() => openReportModal('post', p.id, `#${p.post_number} 楼`)),
+          }, '举报'),
+        ),
+      );
+    })
     : [h('div', { class: 'card state-box' }, '暂无楼层内容')];
 
-  const replyNote = h('div', { class: 'card', style: 'font-size:13px;color:var(--text-muted);' },
-    '当前为联调只读阶段，发帖 / 回复 / 点赞 / 举报接口接入后会在此开放编辑器。');
+  const replyBox = thread.closed
+    ? h('div', { class: 'card state-box' }, '该话题已锁定，暂不开放新回复')
+    : h('section', { class: 'card reply-box' },
+      h('div', { class: 'reply-head' },
+        h('h3', {}, state.session ? `匿名回复（${state.session.anonymousName}）` : '参与回复'),
+        replyTargetHost,
+      ),
+      replyTextarea,
+      h('div', { class: 'reply-foot' },
+        replyCounter,
+        h('div', { style: 'display:flex;gap:8px;align-items:center;' },
+          !state.session ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => openLoginModal(() => renderTopic(id)) }, '先去登录') : null,
+          replySubmitBtn,
+        ),
+      ),
+    );
 
-  els.view.replaceChildren(head, ...postCards, replyNote);
+  els.view.replaceChildren(head, ...postCards, replyBox);
+  if (scrollToBottom) {
+    replyBox.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }
 }
 
 function renderProfile() {
@@ -485,24 +683,33 @@ function renderProfile() {
       ? h('button', {
         type: 'button',
         class: 'btn btn-danger',
-        onClick: () => { saveSession(null); showToast('已退出登录'); renderProfile(); },
+        onClick: async () => {
+          try { if (!state.demoMode) await apiPost('/auth/logout', {}); } catch {}
+          saveSession(null);
+          showToast('已退出登录');
+          renderProfile();
+        },
       }, '退出')
-      : h('button', { type: 'button', class: 'btn btn-primary', onClick: openLoginModal }, '登录'),
+      : h('button', { type: 'button', class: 'btn btn-primary', onClick: () => openLoginModal() }, '登录'),
   );
 
   const menu = h('section', { class: 'card menu-list' },
+    h('button', { type: 'button', class: 'menu-row', onClick: () => ensureLoggedIn(openComposeModal) },
+      h('span', {}, '发布新话题'),
+      h('small', {}, '匿名发帖 · 自动保存草稿'),
+    ),
     h('button', { type: 'button', class: 'menu-row', onClick: toggleTheme },
       h('span', {}, '外观主题'),
       h('small', {}, state.theme === 'dark' ? '深色 → 切换浅色' : '浅色 → 切换深色'),
     ),
-    h('button', { type: 'button', class: 'menu-row', onClick: openLoginModal },
+    h('button', { type: 'button', class: 'menu-row', onClick: () => openLoginModal() },
       h('span', {}, '准入与认证方式'),
       h('small', {}, '邮箱验证码 / 邀请码 / CAS 二期'),
     ),
     h('button', { type: 'button', class: 'menu-row', onClick: () => openInfoModal('社区规则与隐私说明', [
       '仅限成都理工大学在读学生、校友与教职工使用。',
       '本应用不会要求输入、也不会保存砚湖易办 / 统一身份认证密码。',
-      '学号/校园邮箱仅用于服务端身份核验，对外展示统一为随机匿名号。',
+      '学号/校园邮箱仅用于服务端身份核验，对外展示统一为随机匿名号，持久化文件不存明文邮箱。',
       '不接入任何第三方校园平台账号；吉祥物「龙小砚」为自创形象。',
       '本项目以 GPL-3.0 开源，不代表成都理工大学官方立场。',
     ]) },
@@ -515,7 +722,7 @@ function renderProfile() {
   );
 
   const installTip = h('div', { class: 'card', style: 'font-size:13px;color:var(--text-muted);line-height:1.6;' },
-    '提示：手机浏览器可在菜单中选择「添加到主屏幕」，像 App 一样全屏打开；微信小程序端工程位于仓库 miniprogram/ 目录。');
+    '提示：电脑端可用 / 聚焦搜索、N 发帖；手机浏览器可在菜单中选择「添加到主屏幕」，像 App 一样全屏打开。');
 
   els.view.replaceChildren(profileCard, menu, installTip);
 }
@@ -534,7 +741,130 @@ function openInfoModal(title, lines) {
   openModal(title, lines.map((line) => h('p', { style: 'margin:0 0 10px;font-size:14px;line-height:1.65;' }, line)));
 }
 
-function openLoginModal() {
+async function openComposeModal() {
+  if (!state.categories.length) await loadCategories();
+  let draft = {};
+  try { draft = JSON.parse(localStorage.getItem(TOPIC_DRAFT_KEY) || '{}') || {}; } catch {}
+
+  const catSelect = h('select', { 'aria-label': '选择版块' },
+    ...state.categories.map((c) => h('option', {
+      value: String(c.id),
+      selected: (draft.category_id || state.categoryId || state.categories[0]?.id) === c.id,
+    }, c.name)),
+  );
+  const titleInput = h('input', {
+    type: 'text',
+    maxlength: '120',
+    placeholder: '一句话说清你的话题（3-120 字）',
+    value: draft.title || '',
+  });
+  const tagsInput = h('input', {
+    type: 'text',
+    placeholder: '可选标签，用空格或逗号分隔（最多 5 个）',
+    value: draft.tags || '',
+  });
+  const rawInput = h('textarea', {
+    maxlength: '5000',
+    placeholder: '写下正文内容…（保持友善与尊重，切勿泄露他人隐私）',
+  });
+  rawInput.value = draft.raw || '';
+  const rawCount = h('span', {}, `${rawInput.value.length} / 5000`);
+  const msgEl = h('p', { class: 'form-msg' });
+  const submitBtn = h('button', { type: 'button', class: 'btn btn-primary btn-block' }, `以 ${state.session?.anonymousName || '匿名'} 发布话题`);
+
+  const saveDraft = () => {
+    rawCount.textContent = `${rawInput.value.length} / 5000`;
+    try {
+      localStorage.setItem(TOPIC_DRAFT_KEY, JSON.stringify({
+        category_id: Number(catSelect.value),
+        title: titleInput.value,
+        tags: tagsInput.value,
+        raw: rawInput.value,
+      }));
+    } catch {}
+  };
+  catSelect.addEventListener('change', saveDraft);
+  titleInput.addEventListener('input', saveDraft);
+  tagsInput.addEventListener('input', saveDraft);
+  rawInput.addEventListener('input', saveDraft);
+
+  submitBtn.addEventListener('click', async () => {
+    const title = titleInput.value.trim();
+    const raw = rawInput.value.trim();
+    const categoryId = Number(catSelect.value);
+    const tags = tagsInput.value
+      .split(/[,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 5);
+    if (title.length < 3) { msgEl.textContent = '标题至少 3 个字'; return; }
+    if (raw.length < 2) { msgEl.textContent = '正文至少 2 个字'; return; }
+    submitBtn.disabled = true;
+    msgEl.textContent = '';
+    try {
+      const data = await apiPost('/topics', { title, category_id: categoryId, raw, tags });
+      try { localStorage.removeItem(TOPIC_DRAFT_KEY); } catch {}
+      closeModal();
+      showToast('话题已发布');
+      await loadCategories();
+      window.location.hash = `#/t/${data.topic.id}`;
+    } catch (e) {
+      msgEl.textContent = e.message;
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  openModal('发布新话题', [
+    h('div', { class: 'field' }, h('label', {}, '版块'), catSelect),
+    h('div', { class: 'field' }, h('label', {}, '标题'), titleInput),
+    h('div', { class: 'field' }, h('label', {}, '标签（可选）'), tagsInput),
+    h('div', { class: 'field' }, h('label', {}, h('span', {}, '正文'), rawCount), rawInput),
+    msgEl,
+    submitBtn,
+  ]);
+  titleInput.focus();
+}
+
+function openReportModal(targetType, targetId, label) {
+  const presets = ['广告灌水', '人身攻击 / 不友善', '泄露隐私 / 学号', '涉嫌违规内容'];
+  const reasonInput = h('textarea', {
+    style: 'min-height:84px;',
+    maxlength: '300',
+    placeholder: '请简要说明举报原因（2-300 字）',
+  });
+  const msgEl = h('p', { class: 'form-msg' });
+  const submitBtn = h('button', { type: 'button', class: 'btn btn-danger btn-block' }, '提交举报');
+
+  submitBtn.addEventListener('click', async () => {
+    const reason = reasonInput.value.trim();
+    if (reason.length < 2) { msgEl.textContent = '请至少填写 2 个字的举报原因'; return; }
+    submitBtn.disabled = true;
+    msgEl.textContent = '';
+    try {
+      await apiPost('/reports', { target_type: targetType, target_id: targetId, reason });
+      closeModal();
+      showToast('已收到举报，感谢维护社区秩序');
+    } catch (e) {
+      msgEl.textContent = e.message;
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  openModal(`举报 ${label}`, [
+    h('div', { class: 'preset-chips' }, ...presets.map((p) => h('button', {
+      type: 'button',
+      class: 'chip',
+      onClick: () => { reasonInput.value = p; reasonInput.focus(); },
+    }, p))),
+    h('div', { class: 'field' }, h('label', {}, '原因说明'), reasonInput),
+    msgEl,
+    submitBtn,
+  ]);
+}
+
+function openLoginModal(onSuccess) {
   const emailInput = h('input', { type: 'email', placeholder: '学号@stu.cdut.edu.cn', autocomplete: 'email' });
   const codeInput = h('input', { type: 'text', inputmode: 'numeric', placeholder: '6 位验证码', autocomplete: 'one-time-code' });
   const emailMsg = h('p', { class: 'form-msg' });
@@ -550,14 +880,22 @@ function openLoginModal() {
     el.className = `form-msg${ok ? ' ok' : ''}`;
   };
 
+  const finishLogin = (data, label) => {
+    saveSession({ token: data.token, anonymousName: data.anonymousName });
+    closeModal();
+    showToast(`${label}：${data.anonymousName}`);
+    if (typeof onSuccess === 'function') onSuccess();
+    else renderCurrent();
+  };
+
   sendBtn.addEventListener('click', async () => {
     const email = emailInput.value.trim();
     if (!isCampusEmail(email)) return setMsg(emailMsg, '仅支持 @stu.cdut.edu.cn / @cdut.edu.cn 邮箱');
-    if (state.demoMode) return setMsg(emailMsg, '离线演示模式无法发信，请启动服务端后访问', true);
+    if (state.demoMode) return setMsg(emailMsg, '离线演示模式无法发信，请连接服务端后访问', true);
     sendBtn.disabled = true;
     try {
       await apiPost('/auth/email/request', { email });
-      setMsg(emailMsg, '验证码已生成（联调期请在服务端日志查看，10 分钟内有效）', true);
+      setMsg(emailMsg, '验证码已生成（过渡期在服务端日志查看，10 分钟内有效）', true);
     } catch (e) {
       setMsg(emailMsg, e.message);
     } finally {
@@ -574,10 +912,7 @@ function openLoginModal() {
     emailSubmitBtn.disabled = true;
     try {
       const data = await apiPost('/auth/email/verify', { email, code });
-      saveSession({ token: data.token, anonymousName: data.anonymousName });
-      closeModal();
-      showToast(`欢迎，${data.anonymousName}`);
-      renderCurrent();
+      finishLogin(data, '欢迎回来');
     } catch (e) {
       setMsg(emailMsg, e.message);
     } finally {
@@ -592,10 +927,7 @@ function openLoginModal() {
     inviteBtn.disabled = true;
     try {
       const data = await apiPost('/auth/invite/verify', { code });
-      saveSession({ token: data.token, anonymousName: data.anonymousName });
-      closeModal();
-      showToast(`已通过邀请码准入：${data.anonymousName}`);
-      renderCurrent();
+      finishLogin(data, '已通过邀请码准入');
     } catch (e) {
       setMsg(inviteMsg, e.message);
     } finally {
@@ -654,6 +986,8 @@ els.backBtn.addEventListener('click', () => {
 els.refreshBtn.addEventListener('click', () => renderCurrent());
 els.themeBtn.addEventListener('click', toggleTheme);
 els.railThemeBtn.addEventListener('click', toggleTheme);
+els.railComposeBtn.addEventListener('click', () => ensureLoggedIn(openComposeModal));
+els.topbarComposeBtn.addEventListener('click', () => ensureLoggedIn(openComposeModal));
 els.sideLoginBtn.addEventListener('click', () => {
   if (state.session) window.location.hash = '#/profile';
   else openLoginModal();
@@ -663,7 +997,21 @@ els.modalBackdrop.addEventListener('click', (e) => {
   if (e.target === els.modalBackdrop) closeModal();
 });
 window.addEventListener('hashchange', () => { parseRoute(); renderCurrent(); });
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !els.modalBackdrop.hidden) closeModal(); });
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !els.modalBackdrop.hidden) {
+    closeModal();
+    return;
+  }
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !els.modalBackdrop.hidden) return;
+  if (e.key === '/' && state.topicId === null) {
+    const input = document.getElementById('feedSearchInput');
+    if (input) { e.preventDefault(); input.focus(); }
+  } else if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    ensureLoggedIn(openComposeModal);
+  }
+});
 
 if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
   window.addEventListener('load', () => {
@@ -673,4 +1021,4 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
 
 applyTheme(state.theme);
 parseRoute();
-renderCurrent();
+verifyStoredSession().finally(() => renderCurrent());
