@@ -528,6 +528,11 @@ export async function renderHeritage(ctx) {
             class: 'act-btn',
             onClick: () => copyText(`# ${item.title}\n\n${item.content}`, '已复制全文 Markdown'),
           }, icon('copy', 13), '复制笔记'),
+          h('button', {
+            type: 'button',
+            class: 'act-btn',
+            onClick: () => copyText(`${item.title} · ${window.location.origin}${window.location.pathname}#/heritage`, '已复制传承分享链接'),
+          }, icon('share', 13), '分享'),
           item.repo_url && item.repo_url.startsWith('https://')
             ? h('a', { class: 'act-btn', href: item.repo_url, target: '_blank', rel: 'noopener noreferrer' }, icon('external', 13), '开源仓库')
             : null,

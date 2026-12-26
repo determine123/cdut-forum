@@ -45,6 +45,7 @@ html[data-theme="dark"] {
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 html, body {
   margin: 0;
@@ -711,7 +712,9 @@ html[data-theme="dark"] .btn-primary { color: #091716; }
 .side-stat span { font-size: 11px; color: var(--text-muted); }
 .quick-links { display: flex; flex-direction: column; gap: 6px; }
 .quick-link {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   padding: 8px 10px;
   border-radius: 10px;
   background: var(--surface-alt);
@@ -799,10 +802,10 @@ html[data-theme="dark"] .btn-primary { color: #091716; }
 .timetable-wrap { overflow-x: auto; padding-bottom: 4px; }
 .timetable-grid {
   display: grid;
-  grid-template-columns: 44px repeat(7, minmax(92px, 1fr));
+  grid-template-columns: 40px repeat(7, minmax(82px, 1fr));
   grid-template-rows: 34px repeat(11, 36px);
   gap: 3px;
-  min-width: 690px;
+  min-width: 620px;
 }
 .tt-head {
   display: grid;
@@ -919,6 +922,16 @@ html[data-theme="dark"] .btn-primary { color: #091716; }
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   max-width: calc(100vw - 32px);
   text-align: center;
+}
+
+@media (max-width: 540px) {
+  .topbar { padding: 0 10px; }
+  .topbar-left { gap: 7px; }
+  .topbar-logo { width: 24px; height: 24px; }
+  .topbar-title { font-size: 16px; }
+  .topbar-right { gap: 3px; }
+  .topbar-right .icon-btn { width: 32px; height: 32px; }
+  #topbarComposeBtn { padding: 6px 10px; font-size: 12.5px; }
 }
 
 @media (max-width: 639px) {

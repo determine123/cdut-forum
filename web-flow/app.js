@@ -432,10 +432,11 @@ function renderNav() {
     onClick: () => { window.location.hash = item.hash; },
   }, icon(item.ico, 20), h('span', {}, item.label))));
 
-  els.notifBtn.replaceChildren(
-    icon('bell', 18),
-    state.unreadCount > 0 ? h('span', { class: 'notif-dot', 'aria-label': `${state.unreadCount} 条未读` }) : null,
-  );
+  const notifChildren = [icon('bell', 18)];
+  if (state.unreadCount > 0) {
+    notifChildren.push(h('span', { class: 'notif-dot', 'aria-label': `${state.unreadCount} 条未读` }));
+  }
+  els.notifBtn.replaceChildren(...notifChildren);
 }
 
 function renderSideCats() {
@@ -1092,7 +1093,7 @@ function renderProfile() {
 
 function openModal(title, bodyNodes) {
   els.modalTitle.textContent = title;
-  els.modalBody.replaceChildren(...bodyNodes);
+  els.modalBody.replaceChildren(...bodyNodes.filter(Boolean));
   els.modalBackdrop.hidden = false;
 }
 
@@ -1521,7 +1522,7 @@ els.modalClose.addEventListener('click', closeModal);
 els.modalBackdrop.addEventListener('click', (e) => {
   if (e.target === els.modalBackdrop) closeModal();
 });
-window.addEventListener('hashchange', () => { parseRoute(); renderCurrent(); });
+window.addEventListener('hashchange', () => { closeModal(); parseRoute(); renderCurrent(); });
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !els.modalBackdrop.hidden) {
     closeModal();
