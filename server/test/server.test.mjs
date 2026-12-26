@@ -784,3 +784,28 @@ test("砚湖易办 CAS 端到端登录闭环：重定向、防重放、一次性
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("排序参数、gzip 压缩与全部已读接口正常生效", async () => {
+  const byLikes = await (await fetch(base + "/latest.json?sort=likes")).json();
+  // 置顶仍排第 1，非置顶按点赞倒序
+  assert.equal(byLikes.topic_list.topics[0].pinned, true);
+  assert.ok(byLikes.topic_list.topics[1].like_count >= byLikes.topic_list.topics[2].like_count);
+
+  const byFaculty = await (await fetch(base + "/latest.json?audience=faculty")).json();
+  assert.ok(byFaculty.topic_list.topics.some((t) => t.author_role === "faculty"));
+
+  // 验证 gzip 协商正常返回
+  const gzResp = await fetch(base + "/latest.json", { headers: { "Accept-Encoding": "gzip" } });
+  assert.equal(gzResp.status, 200);
+  const gzData = await gzResp.json();
+  assert.ok(gzData.topic_list.topics.length >= 6);
+
+  // 未登录调用 read-all 返回 401，登录后全部已读
+  assert.equal((await fetch(base + "/notifications/read-all", { method: "POST" })).status, 401);
+  await post("/auth/invite/reset", {});
+  const auth = await post("/auth/invite/verify", { code: "CDUT-2026-DEMO" });
+  const rOk = await post("/notifications/read-all", {}, auth.json.token);
+  assert.equal(rOk.status, 200);
+  const after = await (await fetch(base + "/notifications.json")).json();
+  assert.ok(after.notifications.every((n) => n.read === true));
+});

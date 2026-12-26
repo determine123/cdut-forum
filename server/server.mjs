@@ -19,6 +19,7 @@
  */
 import http from "node:http";
 import { randomUUID, randomInt, randomBytes, createHash, timingSafeEqual } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
@@ -34,7 +35,7 @@ import {
   validateCasTicket,
 } from "./cas.mjs";
 
-export const VERSION = "0.14.0";
+export const VERSION = "0.15.0";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WEB_ROOT = process.env.WEB_ROOT || path.join(__dirname, "..", "build", "web");
@@ -87,6 +88,8 @@ const SEED_TOPICS = [
   { id: 104, title: "二仙桥到成华大道的这条路，走了四年还是喜欢", slug: "erxianqiao-road", category_id: 1, audience: "alumni", author_role: "alumni", last_poster_username: "地质锤-3301", created_at: "2026-12-21T19:10:00Z", last_posted_at: "2026-12-23T22:15:00Z", reply_count: 6, views: 198, like_count: 52, pinned: false, closed: false, tags: ["回忆", "校友"], excerpt: "毕业之后再回来，桐荫路和砚湖的荷都还在。" },
   { id: 105, title: "树洞：期末周压力好大，有人一起自习吗", slug: "final-week-tree-hole", category_id: 6, audience: "grad", author_role: "grad", last_poster_username: "砚湖-5510", created_at: "2026-12-24T20:45:00Z", last_posted_at: "2026-12-25T07:50:00Z", reply_count: 4, views: 162, like_count: 27, pinned: false, closed: false, tags: ["树洞", "自习"], excerpt: "期末周真的顶不住，有没有一起在图书馆四楼自习的伙伴。" },
   { id: 106, title: "2027 届实习经验帖：从投简历到拿 offer", slug: "internship-experience", category_id: 5, audience: "all", author_role: "alumni", last_poster_username: "地质锤-7788", created_at: "2026-12-19T16:30:00Z", last_posted_at: "2026-12-24T12:05:00Z", reply_count: 21, views: 531, like_count: 63, pinned: false, closed: false, tags: ["实习", "经验"], excerpt: "整理了自己秋招的经历，时间线和面试题都放在帖子里了。" },
+  { id: 107, title: "课题组春季大创 / 本科毕设招新交流贴（地学计算与 AI 方向）", slug: "lab-recruitment-demo", category_id: 3, audience: "faculty", author_role: "faculty", last_poster_username: "桐荫-6012", created_at: "2026-12-24T11:00:00Z", last_posted_at: "2026-12-25T09:10:00Z", reply_count: 3, views: 214, like_count: 29, pinned: false, closed: false, tags: ["课题组", "大创", "教研"], excerpt: "欢迎对科学计算、遥感解译或工程开发有兴趣的本科生与研一同学留言交流方向与前置技能。" },
+  { id: 108, title: "研一第一学期复盘：怎么高效读英文文献和准备组会 PPT", slug: "grad-first-semester-review", category_id: 3, audience: "grad", author_role: "grad", last_poster_username: "马门溪-3190", created_at: "2026-12-23T18:20:00Z", last_posted_at: "2026-12-25T06:40:00Z", reply_count: 9, views: 287, like_count: 41, pinned: false, closed: false, tags: ["研一", "文献", "组会"], excerpt: "刚走完研一第一个学期，把 Zotero 分类、三遍精读法和组会汇报模板整理出来分享给大家。" },
 ];
 
 const SEED_POSTS = {
@@ -102,7 +105,9 @@ const SEED_POSTS = {
   103: [{ id: 221, post_number: 1, username: "砚湖-2087", author_role: "undergrad", created_at: "2026-12-22T10:20:00Z", cooked: "数模国赛组队，目前两个人：一个负责建模，一个负责编程，想找一位擅长论文写作和排版的同学。", like_count: 6 }],
   104: [{ id: 231, post_number: 1, username: "地质锤-3301", author_role: "alumni", created_at: "2026-12-21T19:10:00Z", cooked: "毕业之后再走二仙桥到成华大道，还是那条路，桐荫路、砚湖都还在。", like_count: 31 }],
   105: [{ id: 241, post_number: 1, username: "砚湖-5510", author_role: "grad", created_at: "2026-12-24T20:45:00Z", cooked: "期末周压力好大，每天图书馆四楼。有一起自习的伙伴吗？", like_count: 13 }],
-  106: [{ id: 251, post_number: 1, username: "地质锤-7788", author_role: "alumni", created_at: "2026-12-19T16:30:00Z", cooked: "整理了一下秋招的时间线和面试题，希望能帮到学弟学妹。\n\n核心还是尽早准备简历、多做项目。", like_count: 40 }],
+  106: [{ id: 251, post_number: 1, username: "地质锤-7788", author_role: "alumni", created_at: "2026-12-19T16:30:00Z", cooked: "## 秋招时间线\n- **7–8 月**：打磨简历 + 刷高频算法与八股\n- **9–10 月**：密集投递与面试复盘\n\n> 核心还是尽早准备简历、把 1–2 个项目讲透，祝成理学弟学妹都能拿到理想 offer！", like_count: 40 }],
+  107: [{ id: 261, post_number: 1, username: "桐荫-6012", author_role: "faculty", created_at: "2026-12-24T11:00:00Z", cooked: "### 课题组开放交流方向（示例）\n1. 遥感影像与地质灾害识别\n2. 高性能科学计算与 Python / C++ 工具链\n\n欢迎大二、大三想做 **大创 / 竞赛 / 毕设** 的同学在下方匿名提问，也欢迎研一同学交流科研节奏。", like_count: 29 }],
+  108: [{ id: 262, post_number: 1, username: "马门溪-3190", author_role: "grad", created_at: "2026-12-23T18:20:00Z", cooked: "### 我的三遍读论文法\n- **第一遍（5 分钟）**：只看标题、摘要、图表和结论，判断值不值得精读。\n- **第二遍（30 分钟）**：梳理方法流程，把不懂的公式标出来。\n- **第三遍**：对照开源代码跑通最小复现，把笔记同步整理进「成理传承」。\n\n> 组会 PPT 记住一页一个核心图表，比堆满文字效果好很多。", like_count: 41 }],
 };
 
 const SEED_NOTIFICATIONS = [
@@ -226,14 +231,41 @@ function summarizeCourse(course, reviews) {
   };
 }
 
-function sendJson(res, status, body) {
-  const data = Buffer.from(JSON.stringify(body), "utf8");
+function isCompressible(type) {
+  return /^(text\/|application\/(json|javascript|manifest\+json)|image\/svg\+xml)/i.test(String(type || ""));
+}
+
+function sendJson(res, status, body, req) {
+  const raw = Buffer.from(JSON.stringify(body), "utf8");
+  const acceptEnc = String(req?.headers?.["accept-encoding"] || "");
+  if (raw.length > 1024 && acceptEnc.includes("gzip")) {
+    const gz = gzipSync(raw);
+    res.writeHead(status, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Encoding": "gzip",
+      "Vary": "Accept-Encoding",
+      "Content-Length": gz.length,
+      "Cache-Control": "no-store",
+    });
+    res.end(gz);
+    return;
+  }
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
-    "Content-Length": data.length,
+    "Content-Length": raw.length,
     "Cache-Control": "no-store",
   });
-  res.end(data);
+  res.end(raw);
+}
+
+function sortTopics(list, sortMode) {
+  return [...list].sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    if (sortMode === "newest") return new Date(b.created_at) - new Date(a.created_at);
+    if (sortMode === "likes") return (b.like_count || 0) - (a.like_count || 0);
+    if (sortMode === "views") return (b.views || 0) - (a.views || 0);
+    return new Date(b.last_posted_at) - new Date(a.last_posted_at);
+  });
 }
 
 async function readBody(req) {
@@ -299,11 +331,22 @@ async function serveStatic(req, res, pathname, webRoot) {
     if (info.isDirectory()) return false;
     const data = await readFile(file);
     const type = MIME[path.extname(file).toLowerCase()] || "application/octet-stream";
-    res.writeHead(200, {
+    const acceptEnc = String(req.headers["accept-encoding"] || "");
+    const headers = {
       "Content-Type": type,
-      "Content-Length": data.length,
       "Cache-Control": pathname === "/sw.js" ? "no-cache" : "public, max-age=300",
-    });
+    };
+    if (data.length > 1024 && isCompressible(type) && acceptEnc.includes("gzip")) {
+      const gz = gzipSync(data);
+      headers["Content-Encoding"] = "gzip";
+      headers.Vary = "Accept-Encoding";
+      headers["Content-Length"] = gz.length;
+      res.writeHead(200, headers);
+      res.end(gz);
+      return true;
+    }
+    headers["Content-Length"] = data.length;
+    res.writeHead(200, headers);
     res.end(data);
     return true;
   } catch {
@@ -333,8 +376,8 @@ function createSeedStore() {
     auditLogs: [], // { id, action, target_type, target_id, note, created_at }
     casMappings: {}, // hmac(salt, account) -> { anonymousName, role, updated_at }
     usedInviteHashes: [],
-    nextTopicId: 107,
-    nextPostId: 260,
+    nextTopicId: 109,
+    nextPostId: 270,
     nextNotifId: 310,
     nextCourseId: 10,
     nextReviewId: 520,
@@ -573,17 +616,13 @@ export function createApp(options = {}) {
     handler: (req, res) => {
       const url = new URL(req.url, "http://localhost");
       const audience = (url.searchParams.get("audience") || "all").trim();
-      const topics = store.topics
-        .filter((t) => {
-          if (!audience || audience === "all") return true;
-          const ta = t.audience || "all";
-          return ta === audience || ta === "all";
-        })
-        .sort((a, b) => {
-          if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-          return new Date(b.last_posted_at) - new Date(a.last_posted_at);
-        });
-      sendJson(res, 200, { topic_list: { topics } });
+      const sortMode = (url.searchParams.get("sort") || "active").trim();
+      const filtered = store.topics.filter((t) => {
+        if (!audience || audience === "all") return true;
+        const ta = t.audience || "all";
+        return ta === audience || ta === "all";
+      });
+      sendJson(res, 200, { topic_list: { topics: sortTopics(filtered, sortMode) } }, req);
     },
   });
 
@@ -594,18 +633,14 @@ export function createApp(options = {}) {
       const id = Number(m[1]);
       const url = new URL(req.url, "http://localhost");
       const audience = (url.searchParams.get("audience") || "all").trim();
-      const topics = store.topics
-        .filter((t) => {
-          if (t.category_id !== id) return false;
-          if (!audience || audience === "all") return true;
-          const ta = t.audience || "all";
-          return ta === audience || ta === "all";
-        })
-        .sort((a, b) => {
-          if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-          return new Date(b.last_posted_at) - new Date(a.last_posted_at);
-        });
-      sendJson(res, 200, { topic_list: { topics } });
+      const sortMode = (url.searchParams.get("sort") || "active").trim();
+      const filtered = store.topics.filter((t) => {
+        if (t.category_id !== id) return false;
+        if (!audience || audience === "all") return true;
+        const ta = t.audience || "all";
+        return ta === audience || ta === "all";
+      });
+      sendJson(res, 200, { topic_list: { topics: sortTopics(filtered, sortMode) } }, req);
     },
   });
 
@@ -647,11 +682,23 @@ export function createApp(options = {}) {
   routes.push({
     method: "GET",
     pattern: /^\/notifications\.json$/,
-    handler: (_req, res) => {
+    handler: (req, res) => {
       const list = [...store.notifications].sort(
         (a, b) => new Date(b.created_at) - new Date(a.created_at),
       );
-      sendJson(res, 200, { notifications: list.slice(0, 50) });
+      sendJson(res, 200, { notifications: list.slice(0, 50) }, req);
+    },
+  });
+
+  routes.push({
+    method: "POST",
+    pattern: /^\/notifications\/read-all$/,
+    handler: async (req, res) => {
+      const session = requireSession(req, res);
+      if (!session) return;
+      for (const n of store.notifications) n.read = true;
+      await persist(["notifications"]);
+      sendJson(res, 200, { ok: true });
     },
   });
 

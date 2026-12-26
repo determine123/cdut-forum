@@ -1,5 +1,5 @@
-// 成理校内论坛 · 合规校园工具箱（纯本地计算/存储，绝不收集统一认证密码或上传成绩）
-// 包含：① 本地个人课表 + 模拟选课防冲突 + 导出 .ics 日历；② 本地 GPA 绩点计算器；③ 多角色官方入口导航
+// 成理校内论坛 · 合规校园工具箱 v0.15（纯本地计算/存储，绝不收集密码或上传成绩）
+// 包含：① 可视化周网格课表 + 模拟选课防冲突 + CSV导入/ICS导出；② 本地 GPA + 目标绩点反推；③ 多角色官方入口导航
 
 const SCHEDULE_KEY = 'cdut-tools-schedule-v1';
 const TERM_START_KEY = 'cdut-tools-term-start-v1';
@@ -44,8 +44,9 @@ const OFFICIAL_LINKS = {
 
 const toolState = {
   subtab: 'schedule', // schedule | gpa | links
+  schedView: 'grid', // grid | list
   linkRole: 'undergrad',
-  gpaScale: 'cdut5', // cdut5 | std4
+  gpaScale: 'cdut5',
   pendingCourse: null,
 };
 
@@ -73,8 +74,7 @@ function computeCurrentWeek(termStartStr) {
   const start = new Date(`${termStartStr}T00:00:00`);
   if (Number.isNaN(start.getTime())) return 1;
   const diffDays = Math.floor((Date.now() - start.getTime()) / 86400000);
-  if (diffDays < 0) return 1;
-  return Math.floor(diffDays / 7) + 1;
+  return diffDays < 0 ? 1 : Math.floor(diffDays / 7) + 1;
 }
 
 function detectConflicts(items) {
@@ -84,9 +84,7 @@ function detectConflicts(items) {
       const a = items[i];
       const b = items[j];
       if (a.day !== b.day) continue;
-      const slotOverlap = a.startSlot <= b.endSlot && b.startSlot <= a.endSlot;
-      const weekOverlap = a.startWeek <= b.endWeek && b.startWeek <= a.endWeek;
-      if (slotOverlap && weekOverlap) {
+      if (a.startSlot <= b.endSlot && b.startSlot <= a.endSlot && a.startWeek <= b.endWeek && b.startWeek <= a.endWeek) {
         conflictIds.add(a.id);
         conflictIds.add(b.id);
       }
@@ -111,7 +109,6 @@ function exportScheduleIcs(items, termStartStr) {
     'PRODID:-//CDUT Campus Forum//Local Schedule//ZH',
     'CALSCALE:GREGORIAN',
   ];
-
   for (const item of items) {
     const first = new Date(baseDate.getTime());
     first.setDate(first.getDate() + (item.startWeek - 1) * 7 + (item.day - 1));
@@ -137,9 +134,7 @@ function exportScheduleIcs(items, termStartStr) {
 function scoreToGp(score, scale) {
   const s = Number(score);
   if (!Number.isFinite(s) || s < 60) return 0;
-  if (scale === 'cdut5') {
-    return Math.min(5, Math.max(1, (s - 50) / 10));
-  }
+  if (scale === 'cdut5') return Math.min(5, Math.max(1, (s - 50) / 10));
   if (s >= 90) return 4.0;
   if (s >= 85) return 3.7;
   if (s >= 82) return 3.3;
@@ -152,19 +147,20 @@ function scoreToGp(score, scale) {
 }
 
 export function renderTools(ctx) {
-  const { h, view } = ctx;
+  const { h, icon, view } = ctx;
 
   const privacyNote = h('div', { class: 'notice', style: 'margin-bottom:0;' },
-    '隐私声明：本地课表与成绩绩点计算器数据全部仅保存在你当前浏览器，绝不上传服务器，也绝不收集砚湖易办或教务密码。');
+    icon('shield', 18),
+    h('span', {}, '隐私声明：本地课表与成绩绩点数据全部仅存于当前浏览器，绝不上传服务器，绝不收集砚湖易办或教务密码。'));
 
-  const tabs = h('div', { class: 'chips' },
+  const tabs = h('div', { class: 'segmented' },
     ...[
       ['schedule', '个人课表 / 模拟选课'],
       ['gpa', '成绩与绩点计算'],
-      ['links', '官方直达导航（本/研/师）'],
+      ['links', '官方直达（本/研/师）'],
     ].map(([id, label]) => h('button', {
       type: 'button',
-      class: `chip${toolState.subtab === id ? ' active' : ''}`,
+      class: `seg-btn${toolState.subtab === id ? ' active' : ''}`,
       onClick: () => { toolState.subtab = id; renderTools(ctx); },
     }, label)),
   );
@@ -177,24 +173,71 @@ export function renderTools(ctx) {
   view.replaceChildren(privacyNote, tabs, host);
 }
 
+function renderTimetableGrid(ctx, items, conflicts, todayIdx) {
+  const { h, showToast } = ctx;
+  const grid = h('div', { class: 'timetable-grid' });
+
+  // 左上角 + 周一到周日表头
+  grid.appendChild(h('div', { class: 'tt-head', style: 'grid-column:1;grid-row:1;' }, '节'));
+  WEEKDAYS.forEach((d, idx) => {
+    grid.appendChild(h('div', {
+      class: `tt-head${todayIdx === idx + 1 ? ' today' : ''}`,
+      style: `grid-column:${idx + 2};grid-row:1;`,
+    }, d));
+  });
+
+  // 1-11 节编号与背景格
+  for (let slot = 1; slot <= 11; slot++) {
+    grid.appendChild(h('div', { class: 'tt-slot', style: `grid-column:1;grid-row:${slot + 1};` }, String(slot)));
+    for (let day = 1; day <= 7; day++) {
+      grid.appendChild(h('div', { class: 'tt-cell', style: `grid-column:${day + 1};grid-row:${slot + 1};` }));
+    }
+  }
+
+  // 课程色块
+  for (const c of items) {
+    const isConf = conflicts.has(c.id);
+    const block = h('div', {
+      class: `tt-block${isConf ? ' conflict' : ''}`,
+      style: `grid-column:${c.day + 1};grid-row:${c.startSlot + 1} / ${Math.min(12, c.endSlot + 1) + 1};`,
+      title: `${c.name}（第 ${c.startSlot}-${c.endSlot} 节，第 ${c.startWeek}-${c.endWeek} 周${c.room ? `，${c.room}` : ''}）点击可移除`,
+      onClick: () => {
+        if (window.confirm(`从本地课表移除「${c.name}」（${WEEKDAYS[c.day - 1]} 第${c.startSlot}-${c.endSlot}节）？`)) {
+          saveJson(SCHEDULE_KEY, items.filter((x) => x.id !== c.id));
+          showToast(`已移除「${c.name}」`);
+          renderTools(ctx);
+        }
+      },
+    },
+    h('strong', {}, c.name),
+    c.room ? h('span', {}, c.room) : null,
+    isConf ? h('span', { style: 'color:var(--danger);font-weight:700;' }, '⚠ 时间冲突') : null);
+    grid.appendChild(block);
+  }
+
+  return h('section', { class: 'card' },
+    h('div', { class: 'thread-head-top', style: 'margin-bottom:10px;' },
+      h('strong', { style: 'font-size:15px;' }, '周一～周日可视化课表（点击课程块可移除）'),
+      h('span', { style: 'font-size:12px;color:var(--text-muted);' }, '手机端可左右滑动完整查看'),
+    ),
+    h('div', { class: 'timetable-wrap' }, grid),
+  );
+}
+
 function renderSchedulePanel(ctx, host) {
   const { h, showToast } = ctx;
   const items = loadJson(SCHEDULE_KEY, []);
   const termStart = loadJson(TERM_START_KEY, '2026-09-07');
   const currentWeek = computeCurrentWeek(termStart);
   const conflicts = detectConflicts(items);
-
-  const todayIdx = ((new Date().getDay() + 6) % 7) + 1; // 1..7
+  const todayIdx = ((new Date().getDay() + 6) % 7) + 1;
   const todayCourses = items
     .filter((c) => c.day === todayIdx && currentWeek >= c.startWeek && currentWeek <= c.endWeek)
     .sort((a, b) => a.startSlot - b.startSlot);
 
   const termInput = h('input', { type: 'date', value: termStart, style: 'padding:5px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg);' });
   termInput.addEventListener('change', () => {
-    if (termInput.value) {
-      saveJson(TERM_START_KEY, termInput.value);
-      renderTools(ctx);
-    }
+    if (termInput.value) { saveJson(TERM_START_KEY, termInput.value); renderTools(ctx); }
   });
 
   const summaryCard = h('section', { class: 'card' },
@@ -203,7 +246,7 @@ function renderSchedulePanel(ctx, host) {
         h('strong', { style: 'font-size:16px;' }, `第 ${currentWeek} 教学周 · ${WEEKDAYS[todayIdx - 1]}`),
         h('p', { class: 'profile-sub', style: 'margin:4px 0 0;' },
           conflicts.size
-            ? `检测到 ${conflicts.size} 门课程存在上课时间冲突（下方已标红，方便模拟选课调整）`
+            ? `检测到 ${conflicts.size} 门课程存在上课时间冲突（已标红，方便模拟选课调整）`
             : `共 ${items.length} 门课程，当前无时间冲突`),
       ),
       h('div', { style: 'display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-muted);' },
@@ -218,6 +261,16 @@ function renderSchedulePanel(ctx, host) {
       )
       : h('p', { class: 'profile-sub', style: 'margin:10px 0 0;' }, '今天暂无安排课程。'),
     h('div', { class: 'post-actions', style: 'margin-top:12px;' },
+      h('button', {
+        type: 'button',
+        class: `chip${toolState.schedView === 'grid' ? ' active' : ''}`,
+        onClick: () => { toolState.schedView = 'grid'; renderTools(ctx); },
+      }, '网格课表'),
+      h('button', {
+        type: 'button',
+        class: `chip${toolState.schedView === 'list' ? ' active' : ''}`,
+        onClick: () => { toolState.schedView = 'list'; renderTools(ctx); },
+      }, '列表视图'),
       h('button', {
         type: 'button',
         class: 'act-btn',
@@ -241,10 +294,11 @@ function renderSchedulePanel(ctx, host) {
           const demo = [
             { id: Date.now() + 1, name: '普通地质学', teacher: '教学组', room: '六教 201', day: 1, startSlot: 1, endSlot: 2, startWeek: 1, endWeek: 16 },
             { id: Date.now() + 2, name: '数据结构与算法', teacher: '教学组', room: '九教 305', day: 2, startSlot: 3, endSlot: 4, startWeek: 1, endWeek: 16 },
-            { id: Date.now() + 3, name: '模拟选课冲突示例', teacher: '待定', room: '东区实验楼', day: 2, startSlot: 3, endSlot: 4, startWeek: 1, endWeek: 16 },
+            { id: Date.now() + 3, name: '矩阵分析', teacher: '教学组', room: '东区 402', day: 3, startSlot: 5, endSlot: 7, startWeek: 1, endWeek: 16 },
+            { id: Date.now() + 4, name: '学术写作规范', teacher: '教学组', room: '九教 108', day: 5, startSlot: 3, endSlot: 4, startWeek: 1, endWeek: 12 },
           ];
           saveJson(SCHEDULE_KEY, [...items, ...demo]);
-          showToast('已填入示例课表（含冲突检测演示）');
+          showToast('已载入示例课表');
           renderTools(ctx);
         },
       }, '载入示例课表'),
@@ -252,11 +306,40 @@ function renderSchedulePanel(ctx, host) {
         type: 'button',
         class: 'act-btn act-btn-quiet',
         onClick: () => { saveJson(SCHEDULE_KEY, []); showToast('已清空本地课表'); renderTools(ctx); },
-      }, '清空课表') : null,
+      }, '清空') : null,
     ),
   );
 
-  // 添加 / 模拟排课表单
+  // 网格或列表课表展示
+  const scheduleDisplay = items.length
+    ? (toolState.schedView === 'grid'
+      ? [renderTimetableGrid(ctx, items, conflicts, todayIdx)]
+      : WEEKDAYS.map((label, idx) => {
+        const dayItems = items.filter((c) => c.day === idx + 1).sort((a, b) => a.startSlot - b.startSlot);
+        if (!dayItems.length) return null;
+        return h('section', { class: 'card' },
+          h('h3', { style: 'margin:0 0 10px;font-size:15px;' }, label),
+          ...dayItems.map((c) => {
+            const isConf = conflicts.has(c.id);
+            return h('div', { class: `sched-row${isConf ? ' conflict' : ''}` },
+              h('div', {},
+                h('strong', {}, c.name),
+                isConf ? h('span', { class: 'conflict-badge' }, '时间冲突') : null,
+                h('p', { class: 'profile-sub', style: 'margin:3px 0 0;' },
+                  `第 ${c.startSlot}-${c.endSlot} 节 · 第 ${c.startWeek}-${c.endWeek} 周${c.room ? ` · ${c.room}` : ''}${c.teacher ? ` · ${c.teacher}` : ''}`),
+              ),
+              h('button', {
+                type: 'button',
+                class: 'act-btn',
+                onClick: () => { saveJson(SCHEDULE_KEY, items.filter((x) => x.id !== c.id)); renderTools(ctx); },
+              }, '移除'),
+            );
+          }),
+        );
+      }).filter(Boolean))
+    : [h('div', { class: 'card state-box' }, '本地课表为空，可手动添加、点击「载入示例课表」，或从「评课选课」页一键加入模拟课表。')];
+
+  // 手动添加 + CSV 批量导入表单
   const pending = toolState.pendingCourse;
   const nameIn = h('input', { type: 'text', placeholder: '课程名称', value: pending?.name || '' });
   const teacherIn = h('input', { type: 'text', placeholder: '任课教师（可选）', value: pending?.teacher || '' });
@@ -266,7 +349,7 @@ function renderSchedulePanel(ctx, host) {
   const eSlot = h('input', { type: 'number', min: '1', max: '11', value: '2' });
   const sWeek = h('input', { type: 'number', min: '1', max: '24', value: '1' });
   const eWeek = h('input', { type: 'number', min: '1', max: '24', value: '16' });
-  const addBtn = h('button', { type: 'button', class: 'btn btn-primary btn-sm' }, '+ 添加到课表 / 检测冲突');
+  const addBtn = h('button', { type: 'button', class: 'btn btn-primary btn-sm' }, '+ 添加到课表并检测冲突');
 
   addBtn.addEventListener('click', () => {
     const name = nameIn.value.trim();
@@ -293,6 +376,32 @@ function renderSchedulePanel(ctx, host) {
     renderTools(ctx);
   });
 
+  const csvSchedIn = h('textarea', {
+    style: 'min-height:66px;',
+    placeholder: '可选 CSV 批量导入（每行：课程名,教师,教室,星期1-7,开始节,结束节,起始周,结束周），例：\n普通地质学,张老师,六教201,1,1,2,1,16',
+  });
+  const csvSchedBtn = h('button', { type: 'button', class: 'act-btn' }, 'CSV 批量导入课表');
+  csvSchedBtn.addEventListener('click', () => {
+    const lines = csvSchedIn.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const parsed = [];
+    for (const line of lines) {
+      const p = line.split(/[,，\t]+/).map((s) => s.trim());
+      if (p.length < 6) continue;
+      const day = Number(p[3]);
+      const a = Number(p[4]);
+      const b = Number(p[5]);
+      const w1 = Number(p[6] || 1);
+      const w2 = Number(p[7] || 16);
+      if (p[0] && day >= 1 && day <= 7 && a >= 1 && a <= 11 && b >= a && b <= 11) {
+        parsed.push({ id: Date.now() + parsed.length, name: p[0], teacher: p[1] || '', room: p[2] || '', day, startSlot: a, endSlot: b, startWeek: w1, endWeek: w2 });
+      }
+    }
+    if (!parsed.length) return showToast('未识别到有效课表行，请检查逗号列格式');
+    saveJson(SCHEDULE_KEY, [...items, ...parsed]);
+    showToast(`已导入 ${parsed.length} 门课程`);
+    renderTools(ctx);
+  });
+
   const addCard = h('section', { class: 'card' },
     h('h3', { style: 'margin:0 0 10px;font-size:15px;' }, pending ? `模拟排课：${pending.name}（请确认时段）` : '添加课程 / 模拟选课排课'),
     h('div', { class: 'two-col-form' },
@@ -307,43 +416,12 @@ function renderSchedulePanel(ctx, host) {
       h('div', { class: 'field' }, h('label', {}, '起始周'), sWeek),
       h('div', { class: 'field' }, h('label', {}, '结束周'), eWeek),
     ),
-    addBtn,
+    h('div', { class: 'post-actions', style: 'margin-bottom:12px;' }, addBtn),
+    h('div', { class: 'field', style: 'margin-bottom:8px;' }, h('label', {}, 'CSV 批量粘贴导入（仅本机存储）'), csvSchedIn),
+    csvSchedBtn,
   );
 
-  // 按星期分组展示课表
-  const dayCards = [];
-  for (let d = 1; d <= 7; d++) {
-    const dayItems = items.filter((c) => c.day === d).sort((a, b) => a.startSlot - b.startSlot);
-    if (!dayItems.length) continue;
-    dayCards.push(h('section', { class: 'card' },
-      h('h3', { style: 'margin:0 0 10px;font-size:15px;' }, WEEKDAYS[d - 1]),
-      ...dayItems.map((c) => {
-        const isConflict = conflicts.has(c.id);
-        return h('div', { class: `sched-row${isConflict ? ' conflict' : ''}` },
-          h('div', {},
-            h('strong', {}, c.name),
-            isConflict ? h('span', { class: 'conflict-badge' }, '时间冲突') : null,
-            h('p', { class: 'profile-sub', style: 'margin:3px 0 0;' },
-              `第 ${c.startSlot}-${c.endSlot} 节 · 第 ${c.startWeek}-${c.endWeek} 周${c.room ? ` · ${c.room}` : ''}${c.teacher ? ` · ${c.teacher}` : ''}`),
-          ),
-          h('button', {
-            type: 'button',
-            class: 'act-btn',
-            onClick: () => {
-              saveJson(SCHEDULE_KEY, items.filter((x) => x.id !== c.id));
-              renderTools(ctx);
-            },
-          }, '移除'),
-        );
-      }),
-    ));
-  }
-
-  host.replaceChildren(
-    summaryCard,
-    addCard,
-    ...(dayCards.length ? dayCards : [h('div', { class: 'card state-box' }, '本地课表为空，可手动添加、点击「载入示例课表」，或从「评课选课」页一键加入模拟课表。')]),
-  );
+  host.replaceChildren(summaryCard, ...scheduleDisplay, addCard);
 }
 
 function renderGpaPanel(ctx, host) {
@@ -366,19 +444,20 @@ function renderGpaPanel(ctx, host) {
   }
   const avgScore = totalCredits ? (weightedScore / totalCredits).toFixed(2) : '0.00';
   const gpa = totalCredits ? (weightedGp / totalCredits).toFixed(3) : '0.000';
+  const maxGpa = toolState.gpaScale === 'cdut5' ? 5.0 : 4.0;
 
   const summary = h('section', { class: 'card' },
     h('div', { class: 'thread-head-top', style: 'margin-bottom:10px;' },
       h('strong', { style: 'font-size:15px;' }, '本地成绩与绩点统计'),
-      h('div', { class: 'chips' },
+      h('div', { class: 'segmented' },
         h('button', {
           type: 'button',
-          class: `chip${toolState.gpaScale === 'cdut5' ? ' active' : ''}`,
+          class: `seg-btn${toolState.gpaScale === 'cdut5' ? ' active' : ''}`,
           onClick: () => { toolState.gpaScale = 'cdut5'; renderTools(ctx); },
         }, '五分制 (score-50)/10'),
         h('button', {
           type: 'button',
-          class: `chip${toolState.gpaScale === 'std4' ? ' active' : ''}`,
+          class: `seg-btn${toolState.gpaScale === 'std4' ? ' active' : ''}`,
           onClick: () => { toolState.gpaScale = 'std4'; renderTools(ctx); },
         }, '标准 4.0 制'),
       ),
@@ -389,6 +468,40 @@ function renderGpaPanel(ctx, host) {
       h('div', { class: 'metric-cell' }, h('small', {}, '总学分'), h('strong', {}, totalCredits.toFixed(1))),
       h('div', { class: 'metric-cell' }, h('small', {}, '课程门数'), h('strong', {}, String(rows.length))),
     ),
+  );
+
+  // 目标绩点反推模拟器
+  const nextCredIn = h('input', { type: 'number', step: '0.5', min: '1', max: '60', value: '20' });
+  const targetGpaIn = h('input', { type: 'number', step: '0.05', min: '1', max: String(maxGpa), value: toolState.gpaScale === 'cdut5' ? '3.80' : '3.50' });
+  const targetResult = h('p', { style: 'margin:6px 0 0;font-size:13.5px;color:var(--primary);font-weight:600;' });
+  const calcTarget = () => {
+    const nc = Number(nextCredIn.value) || 0;
+    const tg = Number(targetGpaIn.value) || 0;
+    if (nc <= 0 || tg <= 0) { targetResult.textContent = ''; return; }
+    const needed = ((tg * (totalCredits + nc)) - weightedGp) / nc;
+    if (needed > maxGpa) {
+      targetResult.style.color = 'var(--danger)';
+      targetResult.textContent = `下学期需平均绩点 ${needed.toFixed(2)}（超过满分 ${maxGpa.toFixed(1)}），建议调高学分或分两学期冲刺。`;
+    } else if (needed <= 0) {
+      targetResult.style.color = 'var(--primary)';
+      targetResult.textContent = '已提前达到目标 GPA，保持及格以上即可稳住！';
+    } else {
+      targetResult.style.color = 'var(--primary)';
+      const approxScore = toolState.gpaScale === 'cdut5' ? `（约合加权 ${(needed * 10 + 50).toFixed(1)} 分）` : '';
+      targetResult.textContent = `下学期 ${nc} 学分平均需拿到 ${needed.toFixed(2)} 绩点${approxScore} 即可达成总 GPA ${tg.toFixed(2)}。`;
+    }
+  };
+  nextCredIn.addEventListener('input', calcTarget);
+  targetGpaIn.addEventListener('input', calcTarget);
+  calcTarget();
+
+  const simCard = h('section', { class: 'card' },
+    h('h3', { style: 'margin:0 0 10px;font-size:15px;' }, '目标绩点反推模拟器'),
+    h('div', { class: 'two-col-form' },
+      h('div', { class: 'field', style: 'margin:0;' }, h('label', {}, '下学期预计修读学分'), nextCredIn),
+      h('div', { class: 'field', style: 'margin:0;' }, h('label', {}, `期望达到的总 GPA (满分 ${maxGpa.toFixed(1)})`), targetGpaIn),
+    ),
+    targetResult,
   );
 
   const nameIn = h('input', { type: 'text', placeholder: '课程名（如：线性代数）' });
@@ -409,7 +522,7 @@ function renderGpaPanel(ctx, host) {
     style: 'min-height:66px;',
     placeholder: '可选批量粘贴（每行：课程名,学分,成绩），例如：\n普通地质学,3.5,91\n大学物理,4,84',
   });
-  const importBtn = h('button', { type: 'button', class: 'act-btn' }, '批量导入行');
+  const importBtn = h('button', { type: 'button', class: 'act-btn' }, '批量导入成绩行');
   importBtn.addEventListener('click', () => {
     const lines = csvIn.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const parsed = [];
@@ -459,28 +572,25 @@ function renderGpaPanel(ctx, host) {
         h('button', {
           type: 'button',
           class: 'act-btn',
-          onClick: () => {
-            saveJson(GPA_KEY, rows.filter((x) => x.id !== r.id));
-            renderTools(ctx);
-          },
+          onClick: () => { saveJson(GPA_KEY, rows.filter((x) => x.id !== r.id)); renderTools(ctx); },
         }, '删除'),
       ))
       : [h('div', { class: 'state-box' }, '暂无课程成绩')]),
   );
 
-  host.replaceChildren(summary, addCard, listCard);
+  host.replaceChildren(summary, simCard, addCard, listCard);
 }
 
 function renderLinksPanel(ctx, host) {
-  const { h } = ctx;
-  const roleBar = h('div', { class: 'chips' },
+  const { h, icon } = ctx;
+  const roleBar = h('div', { class: 'segmented' },
     ...[
       ['undergrad', '本科生常用'],
       ['grad', '研究生常用'],
-      ['faculty', '教师 / 教职工常用'],
+      ['faculty', '教师 / 教职工'],
     ].map(([id, label]) => h('button', {
       type: 'button',
-      class: `chip${toolState.linkRole === id ? ' active' : ''}`,
+      class: `seg-btn${toolState.linkRole === id ? ' active' : ''}`,
       onClick: () => { toolState.linkRole = id; renderTools(ctx); },
     }, label)),
   );
@@ -495,7 +605,7 @@ function renderLinksPanel(ctx, host) {
     },
     h('div', { class: 'cat-card-head' },
       h('span', { class: 'cat-card-title' }, item.name),
-      h('span', { class: 'cat-count' }, '官方 ↗'),
+      h('span', { class: 'cat-count', style: 'display:inline-flex;align-items:center;gap:4px;' }, '官方', icon('external', 13)),
     ),
     h('p', { class: 'cat-card-desc' }, item.desc))),
   );

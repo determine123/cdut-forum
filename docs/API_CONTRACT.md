@@ -1,6 +1,6 @@
 # 后端 HTTP API 契约（网页端 / Android 端 / 小程序端共用）
 
-> 适用版本：`server/server.mjs` `v0.14.0`（与 Discourse 读接口同构，SQLite WAL 零依赖持久化版，含砚湖易办 CAS 2.0/3.0 协议、多角色身份、课程与教师评价、成理传承、原生 SMTP 发信与审核管理后台）。
+> 适用版本：`server/server.mjs` `v0.15.0`（与 Discourse 读接口同构，SQLite WAL 零依赖持久化版，含砚湖易办 CAS 2.0/3.0 协议、多角色身份、课程与教师评价、成理传承、原生 SMTP 发信、响应 gzip 压缩与审核管理后台）。
 > 公网过渡地址：`http://43.167.191.196:8190`（后续绑定域名后切 `https://<SERVER_NAME>`）。
 
 ## 认证头约定
@@ -18,11 +18,14 @@
 | --- | --- | --- |
 | `GET` | `/api/v1/health` | 返回 `{ ok, service, version, persistence, auth, features, counts }` |
 | `GET` | `/categories.json` | 返回 `{ category_list: { categories: [...] } }` |
-| `GET` | `/latest.json` | 置顶优先 + 按 `last_posted_at` 倒序，返回 `{ topic_list: { topics: [...] } }` |
-| `GET` | `/c/:id/l/latest.json` | 按版块筛选，返回 `{ topic_list: { topics: [...] } }` |
+| `GET` | `/latest.json` | 置顶优先，支持 `?sort=active\|newest\|likes\|views` 与 `?audience=all\|undergrad\|grad\|faculty\|alumni`，返回 `{ topic_list: { topics: [...] } }` |
+| `GET` | `/c/:id/l/latest.json` | 按版块筛选（支持相同 `sort` / `audience` 参数），返回 `{ topic_list: { topics: [...] } }` |
 | `GET` | `/t/:id.json` | 返回话题 + `post_stream.posts`；带会话 Header 时每楼附加 `liked_by_me: boolean` |
 | `GET` | `/search.json?q=...` | 搜索标题/摘要/标签，返回 `{ topics: [...] }` |
 | `GET` | `/notifications.json?recent=true` | 返回最近动态 `{ notifications: [...] }` |
+| `POST` | `/notifications/read-all` | 需登录；将当前通知列表标记为已读，返回 `{ ok: true, unread: 0 }` |
+
+> 传输优化：所有 `> 1 KB` 的文本/JSON/静态资源在请求头含 `Accept-Encoding: gzip` 时自动返回 `Content-Encoding: gzip`。
 
 ## 2. 准入与会话接口
 

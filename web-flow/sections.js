@@ -1,4 +1,4 @@
-// 成理校内论坛 · 课程与教师评价（选课指南）+ 成理传承（资料共享库）模块
+// 成理校内论坛 · 课程与教师评价（选课指南）+ 成理传承（资料共享库）模块 v0.15
 
 const LEVEL_LABELS = { undergrad: '本科', grad: '研究生', both: '本研通用' };
 const ROLE_LABELS = { undergrad: '本科生', grad: '研究生', faculty: '教师', alumni: '校友' };
@@ -15,6 +15,7 @@ const HERITAGE_CAT_MAP = Object.fromEntries(HERITAGE_CATS.map((c) => [c.id, c.la
 const sectionState = {
   courseQuery: '',
   courseLevel: 'all',
+  courseSort: 'reviews', // reviews | overall | grading | easy
   heritageQuery: '',
   heritageCat: 'all',
   heritageLevel: 'all',
@@ -26,8 +27,16 @@ function starsText(score) {
   return '★'.repeat(Math.max(0, Math.min(5, n))) + '☆'.repeat(Math.max(0, 5 - Math.min(5, n)));
 }
 
+function renderGauge(h, label, val, isAmber = false) {
+  const pct = Math.max(0, Math.min(100, Math.round((Number(val) || 0) * 20)));
+  return h('div', { class: 'gauge-item' },
+    h('div', { class: 'gauge-head' }, h('span', {}, label), h('strong', {}, val ? `${val}` : '—')),
+    h('div', { class: 'gauge-track' }, h('div', { class: `gauge-fill${isAmber ? ' amber' : ''}`, style: `width:${pct}%` })),
+  );
+}
+
 export async function renderCourses(ctx) {
-  const { h, view, apiGet, skeletonList, ensureLoggedIn, showToast, addCourseToPlanner } = ctx;
+  const { h, icon, view, apiGet, skeletonList, ensureLoggedIn, showToast, addCourseToPlanner } = ctx;
   view.replaceChildren(...skeletonList(3));
 
   const params = new URLSearchParams();
@@ -45,8 +54,16 @@ export async function renderCourses(ctx) {
     courses = [];
   }
 
+  courses = [...courses].sort((a, b) => {
+    if (sectionState.courseSort === 'overall') return (b.avg_overall - a.avg_overall) || (b.review_count - a.review_count);
+    if (sectionState.courseSort === 'grading') return (b.avg_grading - a.avg_grading) || (b.review_count - a.review_count);
+    if (sectionState.courseSort === 'easy') return ((a.avg_workload || 9) - (b.avg_workload || 9)) || (b.avg_overall - a.avg_overall);
+    return (b.review_count - a.review_count) || (b.avg_overall - a.avg_overall);
+  });
+
   const notice = h('div', { class: 'notice', style: 'margin-bottom:0;' },
-    '评课与教师评价公约：请客观描述授课方式、考核与作业负荷，严禁人身攻击、造谣诽谤或泄露隐私；正式选课请前往学校官方教务系统。');
+    icon('shield', 18),
+    h('span', {}, '评课与教师评价公约：请客观描述授课方式、考核与作业负荷，严禁人身攻击、造谣诽谤或泄露隐私；正式选课请前往学校官方教务系统。'));
 
   const searchInput = h('input', {
     type: 'search',
@@ -63,8 +80,22 @@ export async function renderCourses(ctx) {
     }, 260);
   });
 
+  const sortSel = h('select', { class: 'sort-select', 'aria-label': '课程排序' },
+    ...[
+      ['reviews', '评价最多'],
+      ['overall', '综合最高'],
+      ['grading', '给分最友好'],
+      ['easy', '任务较轻松'],
+    ].map(([id, label]) => h('option', { value: id, selected: sectionState.courseSort === id }, label)),
+  );
+  sortSel.addEventListener('change', () => {
+    sectionState.courseSort = sortSel.value;
+    renderCourses(ctx);
+  });
+
   const topRow = h('div', { class: 'section-bar' },
-    h('div', { class: 'search-bar', style: 'flex:1;' },
+    h('div', { class: 'search-bar' },
+      icon('search', 16),
       searchInput,
       sectionState.courseQuery ? h('button', {
         type: 'button',
@@ -72,21 +103,22 @@ export async function renderCourses(ctx) {
         onClick: () => { sectionState.courseQuery = ''; renderCourses(ctx); },
       }, '清空') : null,
     ),
+    sortSel,
     h('button', {
       type: 'button',
       class: 'btn btn-primary btn-sm',
       onClick: () => ensureLoggedIn(() => openAddCourseModal(ctx)),
-    }, '+ 添加课程'),
+    }, icon('plus', 15), '添加课程'),
   );
 
-  const levelBar = h('div', { class: 'chips' },
+  const levelBar = h('div', { class: 'segmented' },
     ...[
       ['all', '全部阶段'],
       ['undergrad', '本科课程'],
       ['grad', '研究生课程'],
     ].map(([id, label]) => h('button', {
       type: 'button',
-      class: `chip${sectionState.courseLevel === id ? ' active' : ''}`,
+      class: `seg-btn${sectionState.courseLevel === id ? ' active' : ''}`,
       onClick: () => { sectionState.courseLevel = id; renderCourses(ctx); },
     }, label)),
   );
@@ -94,9 +126,9 @@ export async function renderCourses(ctx) {
   const cards = courses.length
     ? courses.map((c) => h('article', { class: 'card course-card' },
       h('div', { class: 'course-head' },
-        h('div', {},
-          h('div', { class: 'topic-top', style: 'margin-bottom:4px;' },
-            h('span', { class: 'cat-pill' }, LEVEL_LABELS[c.level] || '课程'),
+        h('div', { style: 'min-width:0;' },
+          h('div', { class: 'topic-top', style: 'margin-bottom:5px;' },
+            h('span', { class: 'tag' }, LEVEL_LABELS[c.level] || '课程'),
             h('span', { class: 'cat-pill' }, `${c.credits || 2} 学分`),
             h('span', {}, c.college || '全校'),
           ),
@@ -104,21 +136,21 @@ export async function renderCourses(ctx) {
           h('p', { class: 'course-teacher' }, `任课教师：${c.teacher}${c.schedule_hint ? ` · ${c.schedule_hint}` : ''}`),
         ),
         h('div', { class: 'score-box' },
-          h('strong', {}, c.review_count ? c.avg_overall.toFixed(1) : '暂无'),
+          h('strong', {}, c.review_count ? c.avg_overall.toFixed(1) : '—'),
           h('span', {}, c.review_count ? `${c.review_count} 条评价` : '待首评'),
         ),
       ),
-      c.review_count ? h('div', { class: 'metrics-row' },
-        h('span', {}, `授课清晰 ${c.avg_clarity}`),
-        h('span', {}, `给分友好 ${c.avg_grading}`),
-        h('span', {}, `任务负荷 ${c.avg_workload}`),
+      c.review_count ? h('div', { class: 'gauge-grid' },
+        renderGauge(h, '授课清晰', c.avg_clarity),
+        renderGauge(h, '给分友好', c.avg_grading),
+        renderGauge(h, '任务负荷', c.avg_workload, true),
       ) : null,
       h('div', { class: 'post-actions' },
         h('button', {
           type: 'button',
           class: 'btn btn-primary btn-sm',
           onClick: () => { window.location.hash = `#/course/${c.id}`; },
-        }, '查看与评课'),
+        }, icon('star', 14), '查看与评课'),
         h('button', {
           type: 'button',
           class: 'act-btn',
@@ -127,19 +159,19 @@ export async function renderCourses(ctx) {
             showToast(`已带入「${c.name}」到模拟课表，请确认星期与节次`);
             window.location.hash = '#/tools';
           },
-        }, '+ 加入模拟课表'),
+        }, icon('plus', 14), '加入模拟课表'),
       ),
     ))
     : [h('div', { class: 'card state-box' },
       h('span', {}, '暂无匹配课程，欢迎补充本校真实课程与任课教师'),
-      h('button', { type: 'button', class: 'btn btn-primary btn-sm', onClick: () => ensureLoggedIn(() => openAddCourseModal(ctx)) }, '+ 添加第一门课程'),
+      h('button', { type: 'button', class: 'btn btn-primary btn-sm', onClick: () => ensureLoggedIn(() => openAddCourseModal(ctx)) }, icon('plus', 15), '添加第一门课程'),
     )];
 
   view.replaceChildren(notice, topRow, levelBar, ...cards);
 }
 
 export async function renderCourseDetail(ctx, courseId) {
-  const { h, view, apiGet, skeletonList, ensureLoggedIn, formatRelative, openReportModal, showToast, addCourseToPlanner } = ctx;
+  const { h, icon, makeAvatar, renderMarkdown, copyText, view, apiGet, skeletonList, ensureLoggedIn, formatRelative, openReportModal, showToast, addCourseToPlanner } = ctx;
   view.replaceChildren(...skeletonList(3));
 
   let data;
@@ -158,16 +190,23 @@ export async function renderCourseDetail(ctx, courseId) {
 
   const { course, reviews = [], heritage = [] } = data;
   const head = h('section', { class: 'card thread-head' },
-    h('div', { class: 'topic-top' },
-      h('span', { class: 'cat-pill' }, LEVEL_LABELS[course.level] || '课程'),
-      h('span', { class: 'cat-pill' }, `${course.credits || 2} 学分`),
-      h('span', {}, course.college || '全校'),
+    h('div', { class: 'thread-head-top' },
+      h('div', { class: 'topic-top' },
+        h('span', { class: 'tag' }, LEVEL_LABELS[course.level] || '课程'),
+        h('span', { class: 'cat-pill' }, `${course.credits || 2} 学分`),
+        h('span', {}, course.college || '全校'),
+      ),
+      h('button', {
+        type: 'button',
+        class: 'act-btn',
+        onClick: () => copyText(`${window.location.origin}/#/course/${course.id}`, '已复制课程评价链接'),
+      }, icon('share', 14), '分享'),
     ),
     h('h2', {}, course.name),
     h('p', { class: 'course-teacher', style: 'margin:0;' },
       `任课教师：${course.teacher}${course.schedule_hint ? ` · 参考时段：${course.schedule_hint}` : ''}`),
     h('div', { class: 'metrics-grid' },
-      h('div', { class: 'metric-cell' }, h('small', {}, '综合推荐'), h('strong', {}, course.review_count ? `${course.avg_overall} / 5` : '—')),
+      h('div', { class: 'metric-cell' }, h('small', {}, '综合推荐'), h('strong', { style: 'color:var(--amber);' }, course.review_count ? `${course.avg_overall} / 5` : '—')),
       h('div', { class: 'metric-cell' }, h('small', {}, '授课清晰'), h('strong', {}, course.review_count ? `${course.avg_clarity} / 5` : '—')),
       h('div', { class: 'metric-cell' }, h('small', {}, '给分友好'), h('strong', {}, course.review_count ? `${course.avg_grading} / 5` : '—')),
       h('div', { class: 'metric-cell' }, h('small', {}, '作业负荷'), h('strong', {}, course.review_count ? `${course.avg_workload} / 5` : '—')),
@@ -177,7 +216,7 @@ export async function renderCourseDetail(ctx, courseId) {
         type: 'button',
         class: 'btn btn-primary btn-sm',
         onClick: () => ensureLoggedIn(() => openAddReviewModal(ctx, course)),
-      }, '写一条客观评价'),
+      }, icon('star', 14), '写一条客观评价'),
       h('button', {
         type: 'button',
         class: 'act-btn',
@@ -186,12 +225,12 @@ export async function renderCourseDetail(ctx, courseId) {
           showToast(`已带入「${course.name}」到模拟课表`);
           window.location.hash = '#/tools';
         },
-      }, '+ 加入模拟课表'),
+      }, icon('plus', 14), '加入模拟课表'),
       h('button', {
         type: 'button',
         class: 'act-btn',
         onClick: () => ensureLoggedIn(() => openAddHeritageModal(ctx, course.id)),
-      }, '+ 关联成理传承'),
+      }, icon('book', 14), '关联成理传承'),
     ),
   );
 
@@ -200,12 +239,12 @@ export async function renderCourseDetail(ctx, courseId) {
       h('h3', { style: 'margin:0 0 10px;font-size:15px;' }, `关联的「成理传承」资料（${heritage.length}）`),
       ...heritage.map((item) => h('div', { class: 'linked-heritage' },
         h('strong', {}, item.title),
-        h('p', { class: 'topic-excerpt', style: 'margin:4px 0;' }, item.summary),
+        h('p', { class: 'topic-excerpt', style: 'margin:4px 0 8px;' }, item.summary),
         h('button', {
           type: 'button',
           class: 'act-btn',
           onClick: () => { window.location.hash = '#/heritage'; },
-        }, '前往成理传承查看 →'),
+        }, icon('book', 14), '前往成理传承阅读 →'),
       )),
     )
     : null;
@@ -214,6 +253,7 @@ export async function renderCourseDetail(ctx, courseId) {
     ? reviews.map((r) => h('article', { class: 'card post-card' },
       h('div', { class: 'post-head' },
         h('div', { class: 'post-author' },
+          makeAvatar(r.username || '匿', 26),
           h('span', {}, r.username || '匿名同学'),
           r.author_role ? h('span', { class: 'floor-badge' }, ROLE_LABELS[r.author_role] || r.author_role) : null,
           r.semester ? h('span', { class: 'cat-pill' }, r.semester) : null,
@@ -226,13 +266,13 @@ export async function renderCourseDetail(ctx, courseId) {
         h('span', {}, `给分 ${r.grading}`),
         h('span', {}, `负荷 ${r.workload}`),
       ),
-      h('p', { class: 'post-body' }, r.comment),
+      renderMarkdown(r.comment),
       h('div', { class: 'post-actions' },
         h('button', {
           type: 'button',
           class: 'act-btn act-btn-quiet',
           onClick: () => ensureLoggedIn(() => openReportModal('course_review', r.id, '该课程评价')),
-        }, '举报 / 教师申诉'),
+        }, icon('flag', 13), '举报 / 教师申诉'),
       ),
     ))
     : [h('div', { class: 'card state-box' }, '暂无同学评价，点击上方按钮写下第一条客观体验吧')];
@@ -241,7 +281,7 @@ export async function renderCourseDetail(ctx, courseId) {
 }
 
 function openAddCourseModal(ctx) {
-  const { h, openModal, closeModal, apiPost, showToast } = ctx;
+  const { h, openModal, closeModal, apiPost, showToast, refreshMeta } = ctx;
   const nameInput = h('input', { type: 'text', maxlength: '60', placeholder: '例如：高等数学（上）' });
   const teacherInput = h('input', { type: 'text', maxlength: '40', placeholder: '任课教师姓名或教学组' });
   const collegeInput = h('input', { type: 'text', maxlength: '40', placeholder: '例如：地球与行星科学学院' });
@@ -269,6 +309,7 @@ function openAddCourseModal(ctx) {
       });
       closeModal();
       showToast('课程已添加');
+      if (refreshMeta) refreshMeta();
       window.location.hash = `#/course/${res.course.id}`;
     } catch (e) {
       msg.textContent = e.message;
@@ -304,7 +345,7 @@ function scoreSelect(labelText) {
 }
 
 function openAddReviewModal(ctx, course) {
-  const { h, openModal, closeModal, apiPost, showToast } = ctx;
+  const { h, icon, openModal, closeModal, apiPost, showToast } = ctx;
   const overall = scoreSelect('综合推荐');
   const clarity = scoreSelect('授课清晰度');
   const grading = scoreSelect('给分友好度');
@@ -312,7 +353,7 @@ function openAddReviewModal(ctx, course) {
   const semester = h('input', { type: 'text', maxlength: '24', placeholder: '例如：2026 秋', value: '2026 秋' });
   const comment = h('textarea', {
     maxlength: '2000',
-    placeholder: '请客观分享课程内容、考核方式、复习建议与适合人群（5-2000 字，禁止人身攻击）',
+    placeholder: '请客观分享课程内容、考核方式、复习建议与适合人群（5-2000 字，支持 Markdown）',
   });
   const msg = h('p', { class: 'form-msg' });
   const btn = h('button', { type: 'button', class: 'btn btn-primary btn-block' }, '匿名发布客观评价');
@@ -340,7 +381,7 @@ function openAddReviewModal(ctx, course) {
   });
 
   openModal(`评价：${course.name}`, [
-    h('div', { class: 'notice' }, '仅就教学内容、考核与学习收获客观评价，严禁人身攻击、造谣或泄露他人隐私。'),
+    h('div', { class: 'notice' }, icon('shield', 18), h('span', {}, '仅就教学内容、考核与学习收获客观评价，严禁人身攻击、造谣或泄露他人隐私。')),
     h('div', { class: 'two-col-form' },
       ...[overall, clarity, grading, workload].map((s) => h('div', { class: 'field' }, h('label', {}, s.labelText), s.sel)),
     ),
@@ -352,7 +393,7 @@ function openAddReviewModal(ctx, course) {
 }
 
 export async function renderHeritage(ctx) {
-  const { h, view, apiGet, apiPost, skeletonList, ensureLoggedIn, formatRelative, openReportModal, showToast } = ctx;
+  const { h, icon, makeAvatar, renderMarkdown, copyText, view, apiGet, apiPost, skeletonList, ensureLoggedIn, formatRelative, openReportModal, showToast } = ctx;
   view.replaceChildren(...skeletonList(3));
 
   const params = new URLSearchParams();
@@ -369,7 +410,8 @@ export async function renderHeritage(ctx) {
   }
 
   const banner = h('div', { class: 'notice', style: 'margin-bottom:0;' },
-    '成理传承 · 共建开源学习资料与经验索引（原创笔记 / 复习提纲 / 实验避坑 / 开源仓库）。严禁上传盗版教材扫描件或涉密试卷；发现侵权可随时一键申请下架。');
+    icon('book', 18),
+    h('span', {}, '成理传承 · 共建开源学习资料与经验索引（原创笔记 / 复习提纲 / 实验避坑 / 开源仓库）。严禁上传盗版教材扫描件或涉密试卷，发现侵权可一键申请下架。'));
 
   const searchInput = h('input', {
     type: 'search',
@@ -387,7 +429,8 @@ export async function renderHeritage(ctx) {
   });
 
   const topRow = h('div', { class: 'section-bar' },
-    h('div', { class: 'search-bar', style: 'flex:1;' },
+    h('div', { class: 'search-bar' },
+      icon('search', 16),
       searchInput,
       sectionState.heritageQuery ? h('button', {
         type: 'button',
@@ -399,27 +442,28 @@ export async function renderHeritage(ctx) {
       type: 'button',
       class: 'btn btn-primary btn-sm',
       onClick: () => ensureLoggedIn(() => openAddHeritageModal(ctx, null)),
-    }, '+ 投稿传承'),
+    }, icon('plus', 15), '投稿传承'),
   );
 
-  const catBar = h('div', { class: 'chips' },
-    ...HERITAGE_CATS.map((c) => h('button', {
-      type: 'button',
-      class: `chip${sectionState.heritageCat === c.id ? ' active' : ''}`,
-      onClick: () => { sectionState.heritageCat = c.id; renderHeritage(ctx); },
-    }, c.label)),
-  );
-
-  const levelBar = h('div', { class: 'chips' },
-    ...[
-      ['all', '全部阶段'],
-      ['undergrad', '本科'],
-      ['grad', '研究生'],
-    ].map(([id, label]) => h('button', {
-      type: 'button',
-      class: `chip${sectionState.heritageLevel === id ? ' active' : ''}`,
-      onClick: () => { sectionState.heritageLevel = id; renderHeritage(ctx); },
-    }, label)),
+  const filterStack = h('div', { class: 'filter-stack' },
+    h('div', { class: 'segmented' },
+      ...[
+        ['all', '全部阶段'],
+        ['undergrad', '本科'],
+        ['grad', '研究生'],
+      ].map(([id, label]) => h('button', {
+        type: 'button',
+        class: `seg-btn${sectionState.heritageLevel === id ? ' active' : ''}`,
+        onClick: () => { sectionState.heritageLevel = id; renderHeritage(ctx); },
+      }, label)),
+    ),
+    h('div', { class: 'chips' },
+      ...HERITAGE_CATS.map((c) => h('button', {
+        type: 'button',
+        class: `chip${sectionState.heritageCat === c.id ? ' active' : ''}`,
+        onClick: () => { sectionState.heritageCat = c.id; renderHeritage(ctx); },
+      }, c.label)),
+    ),
   );
 
   const cards = items.length
@@ -427,16 +471,19 @@ export async function renderHeritage(ctx) {
       let expanded = false;
       let starred = Boolean(item.starred_by_me);
       let stars = item.stars || 0;
-      const bodyEl = h('p', { class: 'post-body', hidden: true, style: 'margin-top:8px;padding-top:10px;border-top:1px solid var(--border);' }, item.content);
+      const bodyWrap = h('div', { hidden: true, style: 'margin-top:8px;padding-top:12px;border-top:1px solid var(--border);' },
+        renderMarkdown(item.content),
+      );
       const toggleBtn = h('button', {
         type: 'button',
         class: 'act-btn',
         onClick: () => {
           expanded = !expanded;
-          bodyEl.hidden = !expanded;
-          toggleBtn.textContent = expanded ? '收起正文' : '展开全文';
+          bodyWrap.hidden = !expanded;
+          toggleBtn.replaceChildren(icon('book', 14), document.createTextNode(expanded ? '收起正文' : '阅读全文'));
         },
-      }, '展开全文');
+      }, icon('book', 14), '阅读全文');
+
       const starBtn = h('button', {
         type: 'button',
         class: `act-btn${starred ? ' liked' : ''}`,
@@ -447,14 +494,14 @@ export async function renderHeritage(ctx) {
             starred = Boolean(res.starred);
             stars = res.stars ?? stars;
             starBtn.className = `act-btn${starred ? ' liked' : ''}`;
-            starBtn.textContent = `${starred ? '★' : '☆'} 有用 ${stars}`;
+            starBtn.replaceChildren(icon(starred ? 'starFill' : 'star', 14), document.createTextNode(`有用 ${stars}`));
           } catch (e) {
             showToast(e.message);
           } finally {
             starBtn.disabled = false;
           }
         }),
-      }, `${starred ? '★' : '☆'} 有用 ${stars}`);
+      }, icon(starred ? 'starFill' : 'star', 14), `有用 ${stars}`);
 
       return h('article', { class: 'card post-card' },
         h('div', { class: 'topic-top' },
@@ -465,35 +512,43 @@ export async function renderHeritage(ctx) {
         ),
         h('h3', { class: 'topic-title' }, item.title),
         h('p', { class: 'topic-excerpt' }, item.summary),
-        bodyEl,
+        bodyWrap,
         h('div', { class: 'topic-foot' },
-          h('span', {}, `${item.author || '匿名'}${item.author_role ? ` · ${ROLE_LABELS[item.author_role] || ''}` : ''} · ${formatRelative(item.created_at)}`),
+          h('span', { style: 'display:inline-flex;align-items:center;gap:6px;' },
+            makeAvatar(item.author || '匿', 22),
+            `${item.author || '匿名'}${item.author_role ? ` · ${ROLE_LABELS[item.author_role] || ''}` : ''} · ${formatRelative(item.created_at)}`,
+          ),
           item.course_id ? h('a', { href: `#/course/${item.course_id}` }, '关联课程评价 →') : null,
         ),
         h('div', { class: 'post-actions' },
           toggleBtn,
           starBtn,
+          h('button', {
+            type: 'button',
+            class: 'act-btn',
+            onClick: () => copyText(`# ${item.title}\n\n${item.content}`, '已复制全文 Markdown'),
+          }, icon('copy', 13), '复制笔记'),
           item.repo_url && item.repo_url.startsWith('https://')
-            ? h('a', { class: 'act-btn', href: item.repo_url, target: '_blank', rel: 'noopener noreferrer' }, '打开开源链接 ↗')
+            ? h('a', { class: 'act-btn', href: item.repo_url, target: '_blank', rel: 'noopener noreferrer' }, icon('external', 13), '开源仓库')
             : null,
           h('button', {
             type: 'button',
             class: 'act-btn act-btn-quiet',
             onClick: () => ensureLoggedIn(() => openReportModal('heritage', item.id, '该传承资料（版权/违规下架）')),
-          }, '举报 / 版权下架'),
+          }, icon('flag', 13), '举报 / 下架'),
         ),
       );
     })
     : [h('div', { class: 'card state-box' },
       h('span', {}, '暂无匹配资料，欢迎贡献你的原创学习笔记与开源索引'),
-      h('button', { type: 'button', class: 'btn btn-primary btn-sm', onClick: () => ensureLoggedIn(() => openAddHeritageModal(ctx, null)) }, '+ 投稿第一份传承'),
+      h('button', { type: 'button', class: 'btn btn-primary btn-sm', onClick: () => ensureLoggedIn(() => openAddHeritageModal(ctx, null)) }, icon('plus', 15), '投稿第一份传承'),
     )];
 
-  view.replaceChildren(banner, topRow, catBar, levelBar, ...cards);
+  view.replaceChildren(banner, topRow, filterStack, ...cards);
 }
 
 async function openAddHeritageModal(ctx, presetCourseId) {
-  const { h, openModal, closeModal, apiGet, apiPost, showToast } = ctx;
+  const { h, openModal, closeModal, apiGet, apiPost, showToast, refreshMeta } = ctx;
   let courses = sectionState.coursesCache;
   if (!courses.length) {
     try {
@@ -524,16 +579,13 @@ async function openAddHeritageModal(ctx, presetCourseId) {
     h('option', { value: '原创校内共享' }, '原创校内共享'),
   );
   const repoUrl = h('input', { type: 'url', placeholder: '可选：https://github.com/... 或 Gitee 开源仓地址' });
-  const content = h('textarea', { maxlength: '8000', placeholder: '写下原创笔记、复习提纲、实验避坑或开源仓库说明（10-8000 字）' });
+  const content = h('textarea', { maxlength: '8000', placeholder: '支持 Markdown（### 小标题、- 列表、**加粗**、```代码```），写下原创笔记或避坑总结（10-8000 字）' });
   const pledge = h('input', { type: 'checkbox' });
   const msg = h('p', { class: 'form-msg' });
   const btn = h('button', { type: 'button', class: 'btn btn-primary btn-block' }, '发布到「成理传承」');
 
   btn.addEventListener('click', async () => {
-    if (!pledge.checked) {
-      msg.textContent = '请先勾选版权与合规确认';
-      return;
-    }
+    if (!pledge.checked) { msg.textContent = '请先勾选版权与合规确认'; return; }
     btn.disabled = true;
     msg.textContent = '';
     try {
@@ -549,6 +601,7 @@ async function openAddHeritageModal(ctx, presetCourseId) {
       });
       closeModal();
       showToast('已发布到「成理传承」');
+      if (refreshMeta) refreshMeta();
       window.location.hash = '#/heritage';
       renderHeritage(ctx);
     } catch (e) {
@@ -568,7 +621,7 @@ async function openAddHeritageModal(ctx, presetCourseId) {
     h('div', { class: 'field' }, h('label', {}, '关联评课课程（可选）'), courseSel),
     h('div', { class: 'field' }, h('label', {}, '开源 / 共享协议'), license),
     h('div', { class: 'field' }, h('label', {}, '开源仓库或公开外链（仅 https://）'), repoUrl),
-    h('div', { class: 'field' }, h('label', {}, '正文内容'), content),
+    h('div', { class: 'field' }, h('label', {}, '正文内容（支持 Markdown）'), content),
     h('label', { style: 'display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--text-muted);margin-bottom:8px;cursor:pointer;' },
       pledge,
       h('span', {}, '我确认本投稿为本人原创或合法开源授权内容，不包含盗版教材扫描件、涉密试卷及他人隐私。'),

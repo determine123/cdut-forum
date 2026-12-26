@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>成理校内论坛</title>
-  <meta name="description" content="成都理工大学校内社区：信息流阅读、版块导览、匿名发帖回帖、校园邮箱验证码与校友邀请码准入。">
+  <title>成理校内论坛 · CDUT Campus Forum</title>
+  <meta name="description" content="成都理工大学校内社区：多角色交流、课程教师评价选课、成理传承开源资料库与纯本地校园工具箱。">
   <meta name="theme-color" content="#0E6F6B">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -16,17 +16,20 @@
 </head>
 <body>
   <div class="app" id="app">
-    <!-- 桌面侧边栏 (>=900px) -->
+    <!-- 桌面左侧导航 (>=900px) -->
     <aside class="rail" aria-label="主导航">
       <a class="brand" href="#/feed">
-        <img src="assets/icon-192.png" alt="" width="30" height="30" class="brand-logo">
-        <span class="brand-text">成理论坛</span>
+        <img src="assets/icon-192.png" alt="" width="32" height="32" class="brand-logo">
+        <div class="brand-meta">
+          <span class="brand-text">成理校内论坛</span>
+          <span class="brand-sub">CDUT Campus</span>
+        </div>
       </a>
-      <button class="btn btn-primary btn-block" id="railComposeBtn" type="button">+ 发新帖</button>
+      <button class="btn btn-primary btn-block" id="railComposeBtn" type="button"></button>
       <nav class="rail-nav" id="railNav"></nav>
       <div class="rail-foot">
-        <button class="theme-chip" id="railThemeBtn" type="button" aria-label="切换主题">主题：浅色</button>
-        <p class="rail-note">快捷键：<code>/</code> 搜索 · <code>N</code> 发帖<br>非官方 · 对外仅显示匿名号</p>
+        <button class="theme-chip" id="railThemeBtn" type="button" aria-label="切换主题"></button>
+        <p class="rail-note"><code>/</code> 搜索 · <code>N</code> 发帖 · <code>Esc</code> 关闭<br>非官方 · GPL-3.0 开源</p>
       </div>
     </aside>
 
@@ -34,37 +37,51 @@
     <div class="main-col">
       <header class="topbar">
         <div class="topbar-left">
-          <button class="icon-btn back-btn" id="backBtn" type="button" aria-label="返回" hidden>←</button>
-          <img src="assets/icon-192.png" alt="" width="24" height="24" class="topbar-logo" id="topbarLogo">
+          <button class="icon-btn back-btn" id="backBtn" type="button" aria-label="返回" hidden></button>
+          <img src="assets/icon-192.png" alt="" width="26" height="26" class="topbar-logo" id="topbarLogo">
           <h1 class="topbar-title" id="topbarTitle">发现</h1>
         </div>
         <div class="topbar-right">
           <span class="mode-badge" id="modeBadge" hidden>离线演示</span>
-          <button class="btn btn-primary btn-sm" id="topbarComposeBtn" type="button">+ 发帖</button>
-          <button class="icon-btn" id="notifBtn" type="button" aria-label="消息通知" title="消息">◔</button>
-          <button class="icon-btn" id="refreshBtn" type="button" aria-label="刷新" title="刷新">↻</button>
-          <button class="icon-btn" id="themeBtn" type="button" aria-label="切换浅色或深色" title="切换主题">◐</button>
+          <button class="btn btn-primary btn-sm" id="topbarComposeBtn" type="button"></button>
+          <button class="icon-btn notif-trigger" id="notifBtn" type="button" aria-label="消息通知" title="消息"></button>
+          <button class="icon-btn" id="refreshBtn" type="button" aria-label="刷新" title="刷新"></button>
+          <button class="icon-btn" id="themeBtn" type="button" aria-label="切换浅色或深色" title="切换主题"></button>
         </div>
       </header>
 
       <main class="content" id="view" tabindex="-1"></main>
     </div>
 
-    <!-- 桌面右栏：版块与社区提示 (>=1180px) -->
+    <!-- 桌面右栏：社区名片、全站统计与版块快达 (>=1180px) -->
     <aside class="side-meta" aria-label="社区信息">
-      <div class="meta-card">
+      <div class="meta-card hero-meta-card">
         <div class="meta-brand">
-          <img src="assets/mascot-512.png" alt="龙小砚 · 自创恐龙吉祥物" width="52" height="52">
+          <img src="assets/mascot-512.png" alt="龙小砚 · 自创恐龙吉祥物" width="54" height="54">
           <div>
             <h2>成理校内论坛</h2>
-            <p>砚湖青 · 匿名交流 · 实名准入</p>
+            <p>穷究于理 · 匿名交流 · 实名准入</p>
           </div>
         </div>
-        <p class="meta-desc">仅面向成都理工大学在读学生、校友与教职工。不保存学校统一认证密码，不接入第三方校园平台账号。</p>
+        <p class="meta-desc">仅面向成理本科生、研究生、教职工与校友。不保存统一身份认证密码，对外只显示匿名号。</p>
+        <div class="side-stats" id="sideStats"></div>
         <button class="btn btn-primary btn-block" id="sideLoginBtn" type="button">加入 / 登录</button>
       </div>
       <div class="meta-card">
-        <h3>版块快捷入口</h3>
+        <div class="meta-card-head">
+          <h3>快捷入口</h3>
+        </div>
+        <div class="quick-links">
+          <a class="quick-link" href="#/courses"><svg class="svg-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg><span>评课选课指南</span></a>
+          <a class="quick-link" href="#/heritage"><svg class="svg-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>成理传承资料库</span></a>
+          <a class="quick-link" href="#/tools"><svg class="svg-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg><span>课表 / GPA / 官方直达</span></a>
+        </div>
+      </div>
+      <div class="meta-card">
+        <div class="meta-card-head">
+          <h3>版块筛选</h3>
+          <a href="#/categories" class="meta-more">全部</a>
+        </div>
         <div class="side-cats" id="sideCats"></div>
       </div>
     </aside>
@@ -73,12 +90,12 @@
     <nav class="tabbar" id="tabbar" aria-label="底部导航"></nav>
   </div>
 
-  <!-- 通用弹窗：发新帖 / 准入登录 / 举报 / 规则与隐私说明 -->
+  <!-- 通用弹窗 -->
   <div class="modal-backdrop" id="modalBackdrop" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-head">
         <h2 id="modalTitle">提示</h2>
-        <button class="icon-btn" id="modalClose" type="button" aria-label="关闭">✕</button>
+        <button class="icon-btn" id="modalClose" type="button" aria-label="关闭"></button>
       </div>
       <div class="modal-body" id="modalBody"></div>
     </div>
