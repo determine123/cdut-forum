@@ -16,6 +16,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'access_client.dart';
 import 'backend.dart';
 import 'sso.dart';
+import 'models.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({
@@ -38,6 +39,7 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
+  String _role = 'undergrad';
   final _emailController = TextEditingController();
   final _codeController = TextEditingController();
   final _inviteController = TextEditingController();
@@ -127,6 +129,7 @@ class _LoginPageState extends State<LoginPage> {
       try {
         final session = await client.verifyEmailCode(
           email: email,
+          role: _role,
           code: _codeController.text.trim(),
         );
         if (!mounted) return;
@@ -161,7 +164,7 @@ class _LoginPageState extends State<LoginPage> {
     final client = widget.accessClient;
     if (client != null) {
       try {
-        final session = await client.verifyInvite(code);
+        final session = await client.verifyInvite(code, role: _role);
         if (!mounted) return;
         widget.onSession?.call(session);
         Navigator.of(context).pop(true);
@@ -243,7 +246,7 @@ class _LoginPageState extends State<LoginPage> {
                   child: Text(
                     '仅限成都理工大学在读学生、校友与教职工。'
                     '本应用不会要求你输入砚湖易办 / 统一身份认证密码；'
-                    '学号仅用于身份核验，对外只显示匿名号。',
+                    '社区显示匿名号和自选角色。',
                     style: TextStyle(
                       fontSize: 13,
                       height: 1.55,
@@ -256,6 +259,16 @@ class _LoginPageState extends State<LoginPage> {
           ),
           const SizedBox(height: 18),
 
+          if (widget.accessClient != null)
+            DropdownButtonFormField<String>(
+              initialValue: _role,
+              decoration: const InputDecoration(labelText: '校园身份（自选，可在「我的」修改）'),
+              items: [
+                for (final e in roles.entries)
+                  DropdownMenuItem(value: e.key, child: Text(e.value)),
+              ],
+              onChanged: (v) => _role = v!,
+            ),
           // 方式一：校园邮箱
           const _SectionTitle('方式一 · 校园邮箱验证'),
           Card(

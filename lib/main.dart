@@ -16,6 +16,8 @@ import 'backend.dart';
 import 'login_page.dart';
 import 'models.dart';
 import 'theme.dart';
+import 'campus.dart';
+import 'planner.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -46,7 +48,11 @@ class AppState extends ChangeNotifier {
         final data = jsonDecode(raw);
         if (data case {'token': String token, 'anonymousName': String name}
             when token.isNotEmpty && name.isNotEmpty) {
-          _session = AccessSession(token: token, anonymousName: name);
+          _session = AccessSession(
+            token: token,
+            anonymousName: name,
+            role: data['role']?.toString() ?? 'undergrad',
+          );
           _bind();
         }
       } on FormatException {
@@ -74,6 +80,15 @@ class AppState extends ChangeNotifier {
 
   /// 真实准入后端（可选）。
   final AccessClient? accessClient;
+  Planner? _planner;
+  Planner get planner {
+    final key =
+        'campus:${accessClient?.baseUrl ?? "demo"}:${session?.anonymousName ?? "guest"}';
+    if (_planner?.key != key) _planner = Planner(prefs, key);
+    return _planner!;
+  }
+
+  String audience = 'all';
   ThemeMode _themeMode = ThemeMode.system;
   AccessSession? _session;
 
@@ -92,6 +107,7 @@ class AppState extends ChangeNotifier {
       prefs?.setString(
         _key,
         jsonEncode({
+          'role': session.role,
           'token': session.token,
           'anonymousName': session.anonymousName,
         }),
@@ -163,7 +179,7 @@ class _ForumShellState extends State<ForumShell> {
   int _index = 0;
   int? _categoryId;
 
-  static const _titles = ['发现', '版块', '消息', '我的'];
+  static const _titles = ['发现', '版块', '工具', '消息', '我的'];
 
   @override
   Widget build(BuildContext context) {
@@ -181,7 +197,12 @@ class _ForumShellState extends State<ForumShell> {
           _index = 0;
         }),
       ),
-      2 => NotificationsPage(state: widget.state),
+      2 => CampusPage(
+        planner: widget.state.planner,
+        backend: widget.state.backend,
+        role: widget.state.session?.role ?? 'undergrad',
+      ),
+      3 => NotificationsPage(state: widget.state),
       _ => ProfilePage(state: widget.state),
     };
 
@@ -241,6 +262,10 @@ class _ForumShellState extends State<ForumShell> {
                         label: Text('版块'),
                       ),
                       NavigationRailDestination(
+                        icon: Icon(Icons.apps_rounded),
+                        label: Text('工具'),
+                      ),
+                      NavigationRailDestination(
                         icon: Icon(Icons.notifications_none),
                         label: Text('消息'),
                       ),
@@ -268,6 +293,10 @@ class _ForumShellState extends State<ForumShell> {
                   NavigationDestination(
                     icon: Icon(Icons.grid_view_rounded),
                     label: '版块',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.apps_rounded),
+                    label: '工具',
                   ),
                   NavigationDestination(
                     icon: Icon(Icons.notifications_none),
@@ -302,6 +331,50 @@ class FeedPage extends StatefulWidget {
 }
 
 class _FeedPageState extends State<FeedPage> {
+  Future<void> compose(DiscourseBackend backend) async {
+    final labels = {for (final c in categories) c.name: c.id};
+    const audiences = {
+      '全部': 'all',
+      '本科生': 'undergrad',
+      '研究生': 'grad',
+      '教职工': 'faculty',
+      '校友': 'alumni',
+    };
+    final selected =
+        categories.where((c) => c.id == widget.categoryId).firstOrNull ??
+        categories.first;
+    final result = await fields(
+      context,
+      '发布话题',
+      ['标题（3–120 字）', '版块', '面向人群', '正文', '标签（逗号分隔）'],
+      initial: [
+        '',
+        selected.name,
+        audiences.keys.firstWhere((k) => audiences[k] == widget.state.audience),
+      ],
+      choices: {1: labels.keys.toList(), 2: audiences.keys.toList()},
+      submit: '发布',
+      send: (v) async {
+        await backend.submit('topics', {
+          'title': v[0],
+          'category_id': labels[v[1]],
+          'audience': audiences[v[2]],
+          'raw': v[3],
+          'tags': v[4]
+              .split(RegExp('[,，]'))
+              .map((x) => x.trim())
+              .where((s) => s.isNotEmpty)
+              .take(5)
+              .toList(),
+        });
+      },
+    );
+    if (result != null && mounted) {
+      message(context, '话题已发布');
+      await _load(refresh: true);
+    }
+  }
+
   final input = TextEditingController();
   Timer? debounce;
   int generation = 0;
@@ -380,89 +453,114 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: TextField(
-          controller: input,
-          textInputAction: TextInputAction.search,
-          onChanged: _search,
-          onSubmitted: (_) => _load(),
-          decoration: InputDecoration(
-            hintText: '搜索话题',
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: input.text.isEmpty
-                ? null
-                : IconButton(
-                    tooltip: '清空搜索',
-                    icon: const Icon(Icons.close),
-                    onPressed: () {
-                      input.clear();
-                      _search('');
-                    },
-                  ),
+  Widget build(BuildContext context) {
+    final visible = topics
+        .where((t) => t.visibleFor(widget.state.audience))
+        .toList();
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: TextField(
+            controller: input,
+            textInputAction: TextInputAction.search,
+            onChanged: _search,
+            onSubmitted: (_) => _load(),
+            decoration: InputDecoration(
+              hintText: '搜索话题',
+              prefixIcon: const Icon(Icons.search),
+
+              suffixIcon: input.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: '清空搜索',
+                      icon: const Icon(Icons.close),
+                      onPressed: () {
+                        input.clear();
+                        _search('');
+                      },
+                    ),
+            ),
           ),
         ),
-      ),
-      Expanded(
-        child: RefreshIndicator(
-          onRefresh: () => _load(refresh: true),
-          child: ListView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            children: [
-              _CategoryFilter(
-                categories: categories,
-                selected: widget.categoryId,
-                onSelected: widget.onCategoryChanged,
-              ),
-              const SizedBox(height: 12),
-              if (loading) const LinearProgressIndicator(),
-              if (error != null) _Retry(error!, () => _load(refresh: true)),
-              if (!loading && error == null && topics.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(36),
-                  child: Center(
-                    child: Text(
-                      input.text.trim().isEmpty
-                          ? '这个版块还没有话题'
-                          : '没有匹配的话题，试试其他关键词',
-                    ),
-                  ),
-                ),
-              for (final topic in topics) ...[
-                TopicCard(
-                  topic: topic,
-                  category:
-                      categories
-                          .where((c) => c.id == topic.categoryId)
-                          .firstOrNull ??
-                      const ForumCategory(
-                        id: 0,
-                        name: '其他',
-                        slug: '',
-                        description: '',
-                        color: 0xff0e6f6b,
-                        topicCount: 0,
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: () => _load(refresh: true),
+            child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: roleChips(
+                        {'all': '全部视角', ...roles},
+                        widget.state.audience,
+                        (v) => setState(() => widget.state.audience = v),
                       ),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          ThreadPage(state: widget.state, topicId: topic.id),
+                    ),
+                    if (widget.state.backend case DiscourseBackend backend)
+                      IconButton(
+                        tooltip: '发布话题',
+                        icon: const Icon(Icons.edit_note),
+                        onPressed: categories.isEmpty
+                            ? null
+                            : () => compose(backend),
+                      ),
+                  ],
+                ),
+                _CategoryFilter(
+                  categories: categories,
+                  selected: widget.categoryId,
+                  onSelected: widget.onCategoryChanged,
+                ),
+                const SizedBox(height: 12),
+                if (loading) const LinearProgressIndicator(),
+                if (error != null) _Retry(error!, () => _load(refresh: true)),
+                if (!loading && error == null && visible.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(36),
+                    child: Center(
+                      child: Text(
+                        input.text.trim().isEmpty
+                            ? '这个版块还没有话题'
+                            : '没有匹配的话题，试试其他关键词',
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 10),
+                for (final topic in visible) ...[
+                  TopicCard(
+                    topic: topic,
+                    category:
+                        categories
+                            .where((c) => c.id == topic.categoryId)
+                            .firstOrNull ??
+                        const ForumCategory(
+                          id: 0,
+                          name: '其他',
+                          slug: '',
+                          description: '',
+                          color: 0xff0e6f6b,
+                          topicCount: 0,
+                        ),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            ThreadPage(state: widget.state, topicId: topic.id),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
               ],
-            ],
+            ),
           ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 class _Retry extends StatelessWidget {
@@ -684,6 +782,45 @@ class ThreadPage extends StatefulWidget {
 }
 
 class _ThreadPageState extends State<ThreadPage> {
+  final liking = <int>{};
+  final counts = <int, int>{};
+  final liked = <int>{};
+  Future<void> like(DiscourseBackend api, ForumPost post) async {
+    if (!liking.add(post.id)) return;
+    await attempt(context, () async {
+      final data = await api.submit('posts/${post.id}/like', {});
+      if (mounted) {
+        setState(() {
+          counts[post.id] = data['like_count'] as int;
+          if (data['liked'] == true) {
+            liked.add(post.id);
+          } else {
+            liked.remove(post.id);
+          }
+        });
+      }
+    });
+    liking.remove(post.id);
+  }
+
+  Future<void> reply(DiscourseBackend api, [int? floor]) async {
+    final v = await fields(
+      context,
+      floor == null ? '回复话题' : '回复 #$floor',
+      ['正文'],
+      submit: '发送',
+      send: (v) async {
+        await api.submit('t/${widget.topicId}/posts', {
+          'raw': v.first,
+          'reply_to_post_number': ?floor,
+        });
+      },
+    );
+    if (v != null && mounted) {
+      setState(() => _future = api.thread(widget.topicId));
+    }
+  }
+
   late Future<ForumThread> _future = widget.state.backend.thread(
     widget.topicId,
   );
@@ -728,7 +865,25 @@ class _ThreadPageState extends State<ThreadPage> {
                 ),
               ),
               const SizedBox(height: 16),
-              const Text('当前为只读联调阶段，发帖/回复开放后接入'),
+              if (widget.state.backend case DiscourseBackend api)
+                Wrap(
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: thread.topic.isLocked
+                          ? null
+                          : () => reply(api),
+                      icon: const Icon(Icons.reply),
+                      label: Text(thread.topic.isLocked ? '话题已锁定' : '匿名回复'),
+                    ),
+                    TextButton(
+                      onPressed: () =>
+                          flag(context, api, 'topic', widget.topicId),
+                      child: const Text('举报话题'),
+                    ),
+                  ],
+                )
+              else
+                const Text('离线演示 · 仅供阅读'),
               const SizedBox(height: 12),
               if (thread.posts.isEmpty) const Text('暂无楼层'),
               for (final post in thread.posts) ...[
@@ -738,7 +893,10 @@ class _ThreadPageState extends State<ThreadPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 6,
+                          runSpacing: 4,
                           children: [
                             Text(
                               '#${post.postNumber}',
@@ -748,7 +906,7 @@ class _ThreadPageState extends State<ThreadPage> {
                                 color: scheme.primary,
                               ),
                             ),
-                            const SizedBox(width: 8),
+
                             Text(
                               post.author.anonymousName,
                               style: const TextStyle(
@@ -767,7 +925,7 @@ class _ThreadPageState extends State<ThreadPage> {
                                   ),
                                 ),
                               ),
-                            const Spacer(),
+
                             Text(
                               formatRelative(post.createdAt),
                               style: TextStyle(
@@ -797,24 +955,36 @@ class _ThreadPageState extends State<ThreadPage> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Icon(
-                              Icons.favorite_border,
-                              size: 15,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              '${post.likeCount}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: scheme.onSurfaceVariant,
+                        if (widget.state.backend case DiscourseBackend api)
+                          Wrap(
+                            children: [
+                              IconButton(
+                                tooltip: '举报楼层',
+                                onPressed: () =>
+                                    flag(context, api, 'post', post.id),
+                                icon: const Icon(Icons.flag_outlined),
                               ),
-                            ),
-                          ],
-                        ),
+                              if (!thread.topic.isLocked)
+                                IconButton(
+                                  tooltip: '回复楼层',
+                                  onPressed: () => reply(api, post.postNumber),
+                                  icon: const Icon(Icons.reply),
+                                ),
+                              TextButton.icon(
+                                onPressed: () => like(api, post),
+                                icon: Icon(
+                                  liked.contains(post.id)
+                                      ? Icons.favorite
+                                      : Icons.favorite_border,
+                                ),
+                                label: Text(
+                                  '${counts[post.id] ?? post.likeCount}',
+                                ),
+                              ),
+                            ],
+                          )
+                        else
+                          Text('赞 ${post.likeCount}'),
                       ],
                     ),
                   ),
@@ -1072,6 +1242,35 @@ class ProfilePage extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         if (state.backend case DiscourseBackend source) _Health(source),
+        if (state.session case final session?)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('我的身份 · 自选，未经校方认证'),
+                  roleChips(roles, session.role, (role) async {
+                    final backend = state.backend;
+                    if (backend is! DiscourseBackend) return;
+                    await attempt(context, () async {
+                      await backend.submit('auth/role', {'role': role});
+                      if (state.session == session) {
+                        state.setSession(
+                          AccessSession(
+                            token: session.token,
+                            anonymousName: session.anonymousName,
+                            role: role,
+                          ),
+                        );
+                      }
+                    });
+                  }),
+                ],
+              ),
+            ),
+          ),
+
         if (state.session != null)
           ListTile(
             leading: const Icon(Icons.logout),
@@ -1091,7 +1290,7 @@ class ProfilePage extends StatelessWidget {
                 SizedBox(height: 6),
                 Text(
                   '仅限成都理工大学在读学生、校友与教职工。\n注册需要校园邮箱（@stu.cdut.edu.cn / @cdut.edu.cn）或有效邀请码，'
-                  '学号仅用于身份核验，对外只显示匿名号。',
+                  '社区显示匿名号和自选角色。',
                   style: TextStyle(fontSize: 13.5, height: 1.6),
                 ),
               ],
@@ -1146,7 +1345,7 @@ class ProfilePage extends StatelessWidget {
                 const ListTile(
                   leading: Icon(Icons.privacy_tip_outlined),
                   title: Text('隐私与社区规则'),
-                  subtitle: Text('不收集学校密码，对外仅展示匿名号'),
+                  subtitle: Text('不收集学校密码，角色标签由用户自选'),
                 ),
               ],
             ),

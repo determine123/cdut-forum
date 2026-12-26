@@ -22,6 +22,13 @@ void main() {
     expect(thread.posts.first.body, isNotEmpty);
     expect(await client.search('恐龙'), isNotEmpty);
     expect(await client.notifications(), isNotEmpty);
+    final courses = await client.campus('courses');
+    expect(courses['courses'], isNotEmpty);
+    final detail = await client.campus(
+      'courses/${courses['courses'].first['id']}',
+    );
+    expect(detail['reviews'], isList);
+    expect((await client.campus('heritage'))['items'], isList);
     final rejected = await http
         .post(
           Uri.parse('$url/auth/email/request'),

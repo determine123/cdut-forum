@@ -18,7 +18,12 @@ bool isCampusEmail(String email) => RegExp(
 ).hasMatch(email);
 
 class AccessSession {
-  const AccessSession({required this.token, required this.anonymousName});
+  const AccessSession({
+    required this.token,
+    required this.anonymousName,
+    this.role = "undergrad",
+  });
+  final String role;
 
   final String token;
   final String anonymousName;
@@ -58,17 +63,22 @@ class AccessClient {
   Future<AccessSession> verifyEmailCode({
     required String email,
     required String code,
+    String? role,
   }) async {
     if (!isCampusEmail(email)) throw const AccessException('仅支持成都理工大学校园邮箱');
     final json = await _request('/auth/email/verify', {
       'email': email,
       'code': code,
+      'role': ?role,
     });
     return _session(json);
   }
 
-  Future<AccessSession> verifyInvite(String code) async {
-    final json = await _request('/auth/invite/verify', {'code': code});
+  Future<AccessSession> verifyInvite(String code, {String? role}) async {
+    final json = await _request('/auth/invite/verify', {
+      'code': code,
+      'role': ?role,
+    });
     return _session(json);
   }
 
@@ -120,6 +130,7 @@ class AccessClient {
     }
     return AccessSession(
       token: token,
+      role: json["role"]?.toString() ?? "undergrad",
       anonymousName: (json['anonymousName'] ?? '匿名用户').toString(),
     );
   }

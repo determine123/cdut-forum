@@ -36,12 +36,9 @@ abstract class ForumBackend {
   Future<void> requestAccess({required String email});
 }
 
-/// 写接口上线后由支持写入的后端实现，当前客户端仅消费读接口。
+/// 仅在真实后端提供写操作，离线演示不发送请求。
 abstract interface class WritableForumBackend implements ForumBackend {
-  Future<ForumTopic> publish(int categoryId, String title, String body);
-  Future<ForumPost> reply(int topicId, String body);
-  Future<void> setLike(int postId, bool liked);
-  Future<void> report(int postId, String reason);
+  Future<Map<String, dynamic>> submit(String path, Map<String, dynamic> body);
 }
 
 class DemoBackend implements ForumBackend {
@@ -133,6 +130,7 @@ class DemoBackend implements ForumBackend {
     ),
     ForumTopic(
       id: 103,
+      audience: 'undergrad',
       title: '数学建模国赛组队，缺一个会写论文的同学',
       slug: 'math-modeling-team',
       categoryId: 3,
@@ -147,6 +145,7 @@ class DemoBackend implements ForumBackend {
     ),
     ForumTopic(
       id: 104,
+      audience: 'alumni',
       title: '二仙桥到成华大道的这条路，走了四年还是喜欢',
       slug: 'erxianqiao-road',
       categoryId: 1,
@@ -161,6 +160,7 @@ class DemoBackend implements ForumBackend {
     ),
     ForumTopic(
       id: 105,
+      audience: 'grad',
       title: '树洞：期末周压力好大，有人一起自习吗',
       slug: 'final-week-tree-hole',
       categoryId: 6,
@@ -176,6 +176,7 @@ class DemoBackend implements ForumBackend {
     ),
     ForumTopic(
       id: 106,
+      audience: 'faculty',
       title: '2027 届实习经验帖：从投简历到拿 offer',
       slug: 'internship-experience',
       categoryId: 5,
@@ -368,13 +369,13 @@ class DemoBackend implements ForumBackend {
 ///
 /// 部署好 Discourse 后，通过 [baseUrl] 指向站点（如 `https://bbs.example.org`）。
 /// 可选 [apiKey] 走服务端只读接口；匿名身份由服务端映射，客户端不接触学号。
-class DiscourseBackend implements ForumBackend {
+class DiscourseBackend implements WritableForumBackend {
   DiscourseBackend({
     required this.baseUrl,
     http.Client? httpClient,
     this.apiKey,
     this.timeout = const Duration(seconds: 12),
-    this.userAgent = 'cdut-forum-flutter/0.1',
+    this.userAgent = 'cdut-forum-flutter/0.3.0',
   }) : _http = httpClient ?? http.Client(),
        _base = Uri.parse(baseUrl.endsWith('/') ? baseUrl : '$baseUrl/');
 
@@ -404,6 +405,41 @@ class DiscourseBackend implements ForumBackend {
       'Api-Username': 'system',
     },
   };
+
+  Future<Map<String, dynamic>> campus(String path) => _getJson('api/v1/$path');
+
+  @override
+  Future<Map<String, dynamic>> submit(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    if (_base.resolve(path).origin != _base.origin) {
+      throw const FormatException('地址无效');
+    }
+    if (sessionToken == null) throw const FormatException('请先在「我的」登录');
+    try {
+      final response = await _http
+          .post(
+            _base.resolve(path),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: jsonEncode(body),
+          )
+          .timeout(timeout);
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      if (data is! Map<String, dynamic>) throw const FormatException('响应异常');
+      if (response.statusCode == 401) {
+        throw const FormatException('登录已过期，请重新登录');
+      }
+      if (data['ok'] != true || response.statusCode >= 400) {
+        throw FormatException(data['error']?.toString() ?? '提交失败');
+      }
+      return data;
+    } on TimeoutException {
+      throw const FormatException('请求超时，请刷新确认后再提交');
+    } on http.ClientException {
+      throw const FormatException('网络异常，请检查连接');
+    }
+  }
 
   Future<Map<String, dynamic>> _getJson(
     String path, [
@@ -524,10 +560,12 @@ class DiscourseBackend implements ForumBackend {
     );
     return ForumTopic(
       id: (map['id'] as num?)?.toInt() ?? 0,
+      audience: map['audience']?.toString() ?? 'all',
       title: (map['title']?.toString() ?? '未命名话题'),
       slug: (map['slug']?.toString() ?? ''),
       categoryId: (map['category_id'] as num?)?.toInt() ?? 0,
       author: ForumUser(
+        badge: roles[map['author_role']],
         anonymousName: (map['last_poster_username']?.toString() ?? '匿名用户'),
       ),
       createdAt:
@@ -551,7 +589,10 @@ class DiscourseBackend implements ForumBackend {
       id: (map['id'] as num?)?.toInt() ?? 0,
       topicId: topicId,
       postNumber: (map['post_number'] as num?)?.toInt() ?? 0,
-      author: ForumUser(anonymousName: (map['username']?.toString() ?? '匿名用户')),
+      author: ForumUser(
+        badge: roles[map['author_role']],
+        anonymousName: (map['username']?.toString() ?? '匿名用户'),
+      ),
       createdAt:
           DateTime.tryParse(map['created_at']?.toString() ?? '') ??
           DateTime.now(),
