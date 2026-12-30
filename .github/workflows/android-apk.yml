@@ -4,11 +4,11 @@ on:
     inputs:
       BACKEND_URL:
         description: 后端地址（留空使用离线演示）
-        default: http://43.167.191.196:8190
+        default: ''
         required: false
         type: string
       CHECK_PUBLIC:
-        description: 仅验证论坛公网接口（固定 8190，含非校园邮箱拒绝测试）
+        description: 仅验证论坛公网接口（需同时填写 BACKEND_URL，含非校园邮箱拒绝测试）
         type: boolean
         default: false
 permissions:
@@ -32,8 +32,10 @@ jobs:
           cache: true
       - run: flutter pub get
       - name: 公网联调
-        if: inputs.CHECK_PUBLIC
-        run: flutter test --dart-define=BACKEND_URL=http://43.167.191.196:8190 test/public_read_test.dart
+        if: inputs.CHECK_PUBLIC && inputs.BACKEND_URL != ''
+        env:
+          BACKEND_URL: ${{ inputs.BACKEND_URL }}
+        run: flutter test --dart-define="BACKEND_URL=$BACKEND_URL" test/public_read_test.dart
       - if: '!inputs.CHECK_PUBLIC'
         run: flutter analyze
       - if: '!inputs.CHECK_PUBLIC'

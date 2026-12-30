@@ -13,15 +13,20 @@ tabs.forEach((tab, i) => tab.onclick = () => {
 document.querySelector('input').oninput = e => {
   document.querySelector('.screen:nth-of-type(2) article').style.fontSize = e.target.value + 'px';
 };
-document.querySelector('#copy').onclick = async e => {
-  const btn = e.currentTarget;
-  const url = document.querySelector('#web a').href;
-  try {
-    await navigator.clipboard.writeText(url);
-    btn.textContent = '已复制';
-    setTimeout(() => btn.textContent = '复制地址', 1600);
-  } catch { prompt('复制论坛地址', url); }
-};
+const copyBtn = document.querySelector('#copy');
+if (copyBtn) {
+  copyBtn.onclick = async e => {
+    const btn = e.currentTarget;
+    const link = document.querySelector('#web a');
+    const url = link ? link.href : '';
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      btn.textContent = '已复制';
+      setTimeout(() => btn.textContent = '复制地址', 1600);
+    } catch { prompt('复制论坛地址', url); }
+  };
+}
 
 const gallery = document.querySelector('#screens dialog');
 document.querySelectorAll('.shots img').forEach(image => {

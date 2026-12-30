@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
-  const base = 'http://43.167.191.196:8190';
+  const base = 'http://192.0.2.1:8190';
   test('Markdown 和 HTML 按原顺序提取图像，去重并保留内联代码', () {
     const body = '''砚湖 ![湖](/uploads/lake(2).jpg "冬日") <IMG alt='龙' src="https://cdn.example/p.png?k=1&amp;j=2"> ![重复](/uploads/lake(2).jpg#large)
 `![代码](https://cdn.example/code.png)`
@@ -21,7 +21,7 @@ void main() {
     expect(withoutForumImages('正文 ![右图](/a.png)'), '正文');
   });
   test('拒绝携带凭证、跨源明文或危险协议地址', () {
-    const body = '''![a](http://43.167.191.196:4190/1)
+    const body = '''![a](http://192.0.2.1:4190/1)
 ![b](http://other.example/1)
 ![b](/api/health)
 ![b](/uploads/../private)

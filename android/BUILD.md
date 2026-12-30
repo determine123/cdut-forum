@@ -6,8 +6,8 @@
 flutter pub get
 flutter analyze
 flutter test
-flutter test --dart-define=BACKEND_URL=http://43.167.191.196:8190 test/public_read_test.dart
-flutter build apk --release --target-platform android-arm64 --dart-define=BACKEND_URL=http://43.167.191.196:8190
+flutter test --dart-define=BACKEND_URL=https://<SERVER_NAME> test/public_read_test.dart
+flutter build apk --release --target-platform android-arm64 --dart-define=BACKEND_URL=https://<SERVER_NAME>
 ```
 
 未传 BACKEND_URL 时使用离线演示。公网测试只读论坛内容，另向邮箱申请接口提交 example.invalid 以验证拒绝行为。过渡 HTTP 不加密，切换 HTTPS 后删除公网 IP 的明文例外并重新构建。切换地址后需重新登录。仅在本机偏好中保存主题、服务地址隔离的令牌和匿名号，退出时删除当前会话。正式运营前建议将令牌迁入系统安全存储。
